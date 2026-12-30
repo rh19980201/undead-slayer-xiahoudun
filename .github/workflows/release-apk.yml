@@ -1,0 +1,82 @@
+name: Build & Release Android APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create/update"
+        required: false
+        default: "v4.0.0"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Install dependencies
+        run: |
+          if npm ci --help | grep -q "allow-git"; then
+            npm ci --allow-git=root
+          else
+            npm ci
+          fi
+
+      - name: Build & sign offline Android APK
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          chmod +x scripts/build-apk.sh
+          ./scripts/build-apk.sh
+
+      - name: Publish APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="${INPUT_TAG:-v4.0.0}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          APK="dist-apk/youming-sanguo-v4.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
+          else
+            gh release create "$TAG" "$APK" \
+              --title "《幽冥三国》V4.0 强制横屏离线单机版" \
+              --notes "$(cat <<'EOF'
+          ## 《幽冥三国》V4.0 强制横屏离线动作割草手游
+
+          - **在线试玩（GitHub Pages / 横屏 PWA）**：https://rh19980201.github.io/undead-slayer-xiahoudun/
+          - **Android 安装包**：下载下方 `youming-sanguo-v4.apk`（签名 v2/v3，**零联网权限 / 100% 离线单机**，`sensorLandscape` 强制横屏，适配刘海屏与全面屏）
+
+          ### V4.0 核心亮点
+          1. **强制 16:9+ 横屏与暗黑水墨鎏金重塑**：全新主城、双栏紧凑功能弹窗、非重叠圆形技能球与倾斜锋刃血条。
+          2. **4 大三国名将**：夏侯惇、赵云、关羽、诸葛亮，各自独立攻击动作、3 主动技、无双大招（8 秒「无双觉醒」形态）、专属被动与 Lv.1–60 / 6 阶突破。
+          3. **6 大章节 × 6 种挑战模式**：黄巾古战场、虎牢关、赤壁战场、长坂坡、五丈原、九幽皇陵；专属地形机制与 8 种随机战场事件、多阶段狂暴首领。
+          4. **40 种肉鸽技能 + 8 大真实进化 + 4 大羁绊组合**，搭载 70 款无残影 `patch-gg/pixelfx` 纯代码特效（内置特效试放工坊）。
+          5. **60 件装备 + 6 大套装（2/4/6 件效果）**：穿戴、强化(+20)、三合一合成、洗练、分解与专属神兵「赤焰龙魂剑」。
+          6. **100% 本地离线存档**：支持 JSON 手动备份与恢复，无需账号或网络。
+          EOF
+          )"
+          fi
