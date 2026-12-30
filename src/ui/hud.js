@@ -1,362 +1,364 @@
-// Clean Mobile ARPG In-Battle HUD with radial SVG cooldown rings, Musou Ultimate orb, Level-Up, Pause & 3-Star Settlement modals.
-import { SCHOOLS, RARITY_COLORS, RARITY_LABELS } from "../data/blessings.js";
-import { SKILL_MAP } from "../data/skills.js";
-import { STAGES } from "../data/stages.js";
-import { getPortraitDataUrl } from "../render/sprites.js";
+// V4.0 Forced-Landscape Battle HUD matching策划案 Section 14
+// Touch virtual joystick, radial non-overlapping action orbs, winged Boss bar,
+// war-scroll Level-Up cards (golden Evo badge), Pause overlay, and 10-metric Settlement.
+import { getHeroPortraitUrl, getBossPortraitInfo } from "../render/sprites.js";
+import { RARITIES } from "../data/equipment.js";
+import { writeSave } from "../data/save.js";
 
-const CIRC = 2 * Math.PI * 22; // r=22 for 48px-50px orbs
-const CIRC_BIG = 2 * Math.PI * 35; // r=35 for 74px attack orb
+function fmtTime(sec) {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+const ICON_ATK = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M20.5 3.5l-9 11-2-2 11-9zM7 13l4 4-6 4 2-8z"/></svg>`;
+const ICON_DODGE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 12h11m-4-4l4 4-4 4M18 6v12"/></svg>`;
 
 export class HudManager {
-  constructor(root, engine, onReturnLobby) {
+  constructor(root, engine, callbacks = {}) {
     this.root = root;
     this.engine = engine;
-    this.onReturnLobby = onReturnLobby;
-    this.currentChoices = [];
-    this.activeModal = null;
-    this.bannerTimer = null;
-
-    this.hudEl = document.createElement("div");
-    this.hudEl.className = "hud-root";
-    this.hudEl.style.display = "none";
-
-    this.modalEl = document.createElement("div");
-    this.modalEl.style.display = "none";
-
-    this.bannerEl = document.createElement("div");
-    this.bannerEl.style.display = "none";
-
-    this.root.appendChild(this.hudEl);
-    this.root.appendChild(this.modalEl);
-    this.root.appendChild(this.bannerEl);
-
-    this.buildHudShell();
+    this.cb = callbacks;
+    this.el = null;
+    this.overlayEl = null;
+    this.toastEl = null;
+    this.toastTimer = null;
+    this.joyActiveId = null;
+    this.lastHeroId = null;
   }
 
-  buildHudShell() {
-    this.hudEl.innerHTML = `
-      <div class="hud-top">
-        <div class="hud-hero-card">
-          <img class="hud-avatar" src="${getPortraitDataUrl("hero")}" alt="夏侯惇" />
-          <div class="hud-bars">
-            <div class="hud-name-line">
-              <span id="h-stage">长坂荒冢</span>
-              <span class="lv" id="h-lv">Lv.1</span>
-            </div>
-            <div class="bar-track">
-              <div class="bar-trail" id="h-hp-trail" style="width:100%"></div>
-              <div class="bar-fill-hp" id="h-hp-fill" style="width:100%"></div>
-              <div class="bar-lbl" id="h-hp-lbl">165/165</div>
-            </div>
-            <div class="bar-track bar-xp">
-              <div class="bar-fill-xp" id="h-xp-fill" style="width:0%"></div>
-            </div>
-            <div class="hud-sub-line">
-              <span>波 <strong id="h-wave">1/3</strong></span>
-              <span>斩 <strong id="h-kills">0</strong></span>
-              <span style="color:#38e0b0">玉 <strong id="h-jade">0</strong></span>
-            </div>
+  mount() {
+    this.unmount();
+    this.el = document.createElement("div");
+    this.el.className = "hud-root";
+    this.el.innerHTML = `
+      <div class="hud-tl">
+        <div class="hud-portrait-frame"><img id="hud-hero-img" alt="武将" /></div>
+        <div class="hud-bars">
+          <div class="hud-name-row">
+            <span id="hud-hero-name">夏侯惇</span>
+            <span id="hud-hp-num" style="color:#ffd9c9">220/220</span>
           </div>
+          <div class="blade-bar">
+            <div class="blade-bar-fill" id="hud-hp-fill" style="width:100%"></div>
+            <div class="blade-bar-shield" id="hud-sh-fill" style="width:0%"></div>
+          </div>
+          <div class="rage-mini"><div class="rage-mini-fill" id="hud-rage-fill" style="width:25%"></div></div>
         </div>
+        <div class="hud-icon-btns">
+          <button class="hud-util-btn" id="btn-pause" title="暂停">II</button>
+          <button class="hud-util-btn" id="btn-hud-mute" title="静音">音</button>
+        </div>
+      </div>
 
-        <div class="hud-tr">
-          <div class="hud-btns">
-            <button class="icon-pill" id="h-auto">手操</button>
-            <button class="icon-pill" id="h-mute">音</button>
-            <button class="icon-pill" id="h-pause">停</button>
-          </div>
-          <div class="hud-combo" id="h-combo-box" style="display:none">
-            <div class="combo-val" id="h-combo">0</div>
-            <div class="combo-lbl">连斩</div>
+      <div class="hud-tc">
+        <div class="xp-wrap">
+          <span class="lv-seal" id="hud-lv">Lv.1</span>
+          <div class="xp-track"><div class="xp-fill" id="hud-xp-fill" style="width:0%"></div></div>
+        </div>
+        <div class="boss-bar-wrap hidden" id="hud-boss-wrap">
+          <img class="boss-mini-img" id="hud-boss-img" alt="BOSS" />
+          <div class="boss-track-col">
+            <div class="boss-label"><span id="hud-boss-name">魔化张角</span><span id="hud-boss-hp">1400/1400</span></div>
+            <div class="boss-hp-track"><div class="boss-hp-fill" id="hud-boss-fill" style="width:100%"></div></div>
           </div>
         </div>
       </div>
 
-      <div class="boss-bar-wrap" id="h-boss" style="display:none">
-        <div class="boss-bar-head">
-          <span style="color:#ffb3a3" id="h-boss-name"></span>
-          <span style="color:#d9a952;font-size:10px" id="h-boss-title"></span>
+      <div class="hud-tr">
+        <div class="hud-stat-row">
+          <span id="hud-time">00:00</span>
+          <span>斩 <b id="hud-kills">0</b></span>
         </div>
-        <div class="boss-bar-track">
-          <div class="boss-bar-fill" id="h-boss-fill" style="width:100%"></div>
-        </div>
+        <div class="combo-badge hidden" id="hud-combo">0 连斩</div>
+        <div class="super-badge hidden" id="hud-super">无双觉醒 8.0s</div>
+        <div class="combo-synergy-strip" id="hud-synergies"></div>
       </div>
 
-      <div class="hint-left">左屏滑动走位 · 轻划瞬闪</div>
+      <div class="joy-zone" id="joy-zone">
+        <div class="joy-base" id="joy-base"><div class="joy-knob" id="joy-knob"></div></div>
+      </div>
 
-      <div class="touch-controls">
-        <button class="orb-btn orb-s0" id="orb-s0" aria-label="技能1">
-          <svg class="orb-ring" viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="3"/><circle id="ring-s0" cx="24" cy="24" r="22" fill="none" stroke="#f2561d" stroke-width="3" stroke-dasharray="${CIRC}" stroke-dashoffset="0"/></svg>
-          <span id="ico-s0" style="display:flex"></span>
-          <div class="orb-cd" id="cd-s0" style="display:none"></div>
-        </button>
-
-        <button class="orb-btn orb-s1" id="orb-s1" aria-label="技能2">
-          <svg class="orb-ring" viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="3"/><circle id="ring-s1" cx="24" cy="24" r="22" fill="none" stroke="#48b6f7" stroke-width="3" stroke-dasharray="${CIRC}" stroke-dashoffset="0"/></svg>
-          <span id="ico-s1" style="display:flex"></span>
-          <div class="orb-cd" id="cd-s1" style="display:none"></div>
-        </button>
-
-        <button class="orb-btn orb-s2" id="orb-s2" aria-label="技能3">
-          <svg class="orb-ring" viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="3"/><circle id="ring-s2" cx="24" cy="24" r="22" fill="none" stroke="#2be0bd" stroke-width="3" stroke-dasharray="${CIRC}" stroke-dashoffset="0"/></svg>
-          <span id="ico-s2" style="display:flex"></span>
-          <div class="orb-cd" id="cd-s2" style="display:none"></div>
-        </button>
-
-        <button class="orb-btn orb-ult" id="orb-ult" aria-label="无双大招">
-          <svg class="orb-ring" viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="3"/><circle id="ring-ult" cx="24" cy="24" r="22" fill="none" stroke="#ffe066" stroke-width="3.5" stroke-dasharray="${CIRC}" stroke-dashoffset="${CIRC}"/></svg>
-          <span id="lbl-ult">无双</span>
-        </button>
-
-        <button class="orb-btn orb-dash" id="orb-dash" aria-label="瞬闪">
-          <svg class="orb-ring" viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="3"/><circle id="ring-dash" cx="24" cy="24" r="22" fill="none" stroke="#38e0b0" stroke-width="3" stroke-dasharray="${CIRC}" stroke-dashoffset="0"/></svg>
-          <span style="font-size:14px;font-weight:900">闪</span>
-        </button>
-
-        <button class="orb-btn orb-attack" id="orb-atk" aria-label="斩击">
-          <svg class="orb-ring" viewBox="0 0 74 74"><circle cx="37" cy="37" r="35" fill="none" stroke="rgba(255,224,102,0.22)" stroke-width="3.5"/><circle id="ring-atk" cx="37" cy="37" r="35" fill="none" stroke="#ffe066" stroke-width="3.5" stroke-dasharray="${CIRC_BIG}" stroke-dashoffset="${CIRC_BIG}"/></svg>
-          <span>斩</span>
-        </button>
+      <div class="hud-br">
+        <button class="action-orb orb-atk" id="orb-atk" aria-label="普攻">${ICON_ATK}<span class="orb-label">斩</span></button>
+        <button class="action-orb orb-s1" id="orb-s1"><span class="orb-key">1</span><span id="ic-s1"></span><span class="orb-cd-mask hidden" id="cd-s1"></span></button>
+        <button class="action-orb orb-s2" id="orb-s2"><span class="orb-key">2</span><span id="ic-s2"></span><span class="orb-cd-mask hidden" id="cd-s2"></span></button>
+        <button class="action-orb orb-s3" id="orb-s3"><span class="orb-key">3</span><span id="ic-s3"></span><span class="orb-cd-mask hidden" id="cd-s3"></span></button>
+        <button class="action-orb orb-dodge" id="orb-dodge">${ICON_DODGE}<span class="orb-label">闪</span><span class="orb-cd-mask hidden" id="cd-dodge"></span></button>
+        <button class="action-orb orb-ult" id="orb-ult"><span class="orb-key">4</span><span id="ic-ult"></span><span class="orb-label" id="ult-lbl">25%</span></button>
       </div>
     `;
+    this.root.appendChild(this.el);
 
-    // Bind ergonomic touch orb events (preventDefault stops zoom/scroll during frantic taps!)
-    const bindOrb = (sel, onDown, onUp = null) => {
-      const el = this.hudEl.querySelector(sel);
-      el.addEventListener("pointerdown", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        onDown();
-      });
-      if (onUp) {
-        el.addEventListener("pointerup", (e) => {
-          e.preventDefault();
-          onUp();
-        });
-        el.addEventListener("pointercancel", () => onUp());
-        el.addEventListener("pointerleave", () => onUp());
+    this.el.querySelector("#btn-pause").addEventListener("click", () => this.engine.togglePause());
+    this.el.querySelector("#btn-hud-mute").addEventListener("click", () => {
+      this.engine.sfx.toggleMute();
+      this.engine.save.muted = this.engine.sfx.muted;
+      writeSave(this.engine.save);
+      this.el.querySelector("#btn-hud-mute").textContent = this.engine.sfx.muted ? "静" : "音";
+    });
+    this.el.querySelector("#orb-atk").addEventListener("pointerdown", (e) => { e.preventDefault(); this.engine.triggerAttack(); });
+    this.el.querySelector("#orb-s1").addEventListener("pointerdown", (e) => { e.preventDefault(); this.engine.triggerSkill(0); });
+    this.el.querySelector("#orb-s2").addEventListener("pointerdown", (e) => { e.preventDefault(); this.engine.triggerSkill(1); });
+    this.el.querySelector("#orb-s3").addEventListener("pointerdown", (e) => { e.preventDefault(); this.engine.triggerSkill(2); });
+    this.el.querySelector("#orb-dodge").addEventListener("pointerdown", (e) => { e.preventDefault(); this.engine.triggerDodge(); });
+    this.el.querySelector("#orb-ult").addEventListener("pointerdown", (e) => { e.preventDefault(); this.engine.triggerUlt(); });
+
+    this.bindJoystick();
+    this.lastHeroId = null;
+  }
+
+  unmount() {
+    this.clearOverlay();
+    if (this.toastEl) { this.toastEl.remove(); this.toastEl = null; }
+    if (this.el) { this.el.remove(); this.el = null; }
+  }
+
+  bindJoystick() {
+    const zone = this.el.querySelector("#joy-zone");
+    const knob = this.el.querySelector("#joy-knob");
+    const updateFromEvent = (ev) => {
+      const rect = zone.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const maxR = rect.width * 0.36;
+      let dx = ev.clientX - cx;
+      let dy = ev.clientY - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxR) {
+        dx = (dx / dist) * maxR;
+        dy = (dy / dist) * maxR;
       }
+      knob.style.transform = `translate(${dx}px, ${dy}px)`;
+      this.engine.setJoystick(dx / maxR, dy / maxR);
     };
 
-    bindOrb("#orb-atk", () => this.engine.pressAttack(), () => this.engine.releaseAttack());
-    bindOrb("#orb-dash", () => this.engine.pressDash());
-    bindOrb("#orb-s0", () => this.engine.castEquippedSkill(0));
-    bindOrb("#orb-s1", () => this.engine.castEquippedSkill(1));
-    bindOrb("#orb-s2", () => this.engine.castEquippedSkill(2));
-    bindOrb("#orb-ult", () => this.engine.castUltimate());
-
-    this.hudEl.querySelector("#h-pause").addEventListener("click", () => this.engine.togglePause());
-    this.hudEl.querySelector("#h-mute").addEventListener("click", () => {
-      this.engine.sfx.toggleMute();
-      this.engine.emitHud();
+    zone.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      this.joyActiveId = ev.pointerId;
+      zone.setPointerCapture(ev.pointerId);
+      updateFromEvent(ev);
     });
-    this.hudEl.querySelector("#h-auto").addEventListener("click", () => this.engine.toggleAutoAttack());
+    zone.addEventListener("pointermove", (ev) => {
+      if (ev.pointerId !== this.joyActiveId) return;
+      updateFromEvent(ev);
+    });
+    const end = (ev) => {
+      if (ev.pointerId !== this.joyActiveId) return;
+      this.joyActiveId = null;
+      knob.style.transform = "translate(0px, 0px)";
+      this.engine.setJoystick(0, 0);
+    };
+    zone.addEventListener("pointerup", end);
+    zone.addEventListener("pointercancel", end);
   }
 
-  onStateChange(state) {
-    this.modalEl.style.display = "none";
-    this.activeModal = null;
-    if (state === "lobby") {
-      this.hudEl.style.display = "none";
-    } else if (state === "playing") {
-      this.hudEl.style.display = "block";
-    } else if (state === "paused") {
-      this.openPause();
-    }
-  }
-
-  showBanner(title, sub) {
-    this.bannerEl.style.display = "block";
-    this.bannerEl.className = "banner";
-    this.bannerEl.innerHTML = `<div class="banner-t">${title}</div><div class="banner-s">${sub}</div>`;
-    void this.bannerEl.offsetWidth;
-    if (this.bannerTimer) clearTimeout(this.bannerTimer);
-    this.bannerTimer = setTimeout(() => (this.bannerEl.style.display = "none"), 2200);
-  }
-
-  updateHud(d) {
-    const q = (s) => this.hudEl.querySelector(s);
-    q("#h-stage").textContent = d.stageName;
-    q("#h-lv").textContent = `Lv.${d.level}`;
-    const hpPct = Math.max(0, Math.min(100, (d.hp / d.maxHp) * 100));
-    const trPct = Math.max(0, Math.min(100, (d.hpTrail / d.maxHp) * 100));
-    q("#h-hp-fill").style.width = `${hpPct}%`;
-    q("#h-hp-trail").style.width = `${trPct}%`;
-    q("#h-hp-lbl").textContent = `${Math.ceil(d.hp)}/${d.maxHp}`;
-    q("#h-xp-fill").style.width = `${Math.min(100, (d.xp / d.xpNext) * 100)}%`;
-    q("#h-wave").textContent = `${d.wave}/${d.waveTotal}`;
-    q("#h-kills").textContent = `${d.totalKills}`;
-    q("#h-jade").textContent = `${d.jade}`;
-
-    q("#h-auto").textContent = d.autoAttack ? "自动" : "手操";
-    q("#h-mute").textContent = d.muted ? "静" : "音";
-
-    if (d.combo >= 2) {
-      q("#h-combo-box").style.display = "block";
-      q("#h-combo").textContent = `${d.combo}`;
-    } else {
-      q("#h-combo-box").style.display = "none";
+  update(d) {
+    if (!this.el) return;
+    if (this.lastHeroId !== d.hero.id) {
+      this.lastHeroId = d.hero.id;
+      this.el.querySelector("#hud-hero-img").src = getHeroPortraitUrl(d.hero.id);
+      this.el.querySelector("#hud-hero-name").textContent = d.hero.name;
+      for (let i = 0; i < 3; i++) {
+        const ic = this.el.querySelector(`#ic-s${i + 1}`);
+        ic.innerHTML = d.hero.skills[i]?.icon ?? "";
+        ic.style.color = d.hero.skills[i]?.color ?? "#ffdc6b";
+      }
+      const ultIc = this.el.querySelector("#ic-ult");
+      ultIc.innerHTML = d.hero.ultimate?.icon ?? "";
+      ultIc.style.color = "#ffdc6b";
     }
 
-    // Charge ring on attack orb
-    q("#ring-atk").style.strokeDashoffset = `${CIRC_BIG * (1 - d.chargePct)}`;
+    this.el.querySelector("#hud-hp-num").textContent = `${d.hp}/${d.maxHp}${d.shield > 0 ? `+${d.shield}` : ""}`;
+    this.el.querySelector("#hud-hp-fill").style.width = `${Math.max(0, Math.min(100, (d.hp / d.maxHp) * 100))}%`;
+    this.el.querySelector("#hud-sh-fill").style.width = `${Math.max(0, Math.min(100, (d.shield / d.maxHp) * 100))}%`;
 
-    // Dash charges ring
-    q("#ring-dash").style.strokeDashoffset = `${CIRC * (1 - d.dashCharges / 2)}`;
+    const rageFill = this.el.querySelector("#hud-rage-fill");
+    rageFill.style.width = d.superLeft > 0 ? `${(d.superLeft / 8) * 100}%` : `${d.rage}%`;
+    rageFill.classList.toggle("super", d.superLeft > 0);
 
-    // Equipped 3 skill orbs with radial SVG progress
+    this.el.querySelector("#hud-lv").textContent = `Lv.${d.level}`;
+    this.el.querySelector("#hud-xp-fill").style.width = `${Math.min(100, (d.xp / d.xpNext) * 100)}%`;
+    this.el.querySelector("#hud-time").textContent = fmtTime(d.time);
+    this.el.querySelector("#hud-kills").textContent = d.kills;
+    this.el.querySelector("#btn-hud-mute").textContent = d.muted ? "静" : "音";
+
+    const comboEl = this.el.querySelector("#hud-combo");
+    if (d.combo >= 3) {
+      comboEl.textContent = `${d.combo} 连斩`;
+      comboEl.classList.remove("hidden");
+    } else comboEl.classList.add("hidden");
+
+    const supEl = this.el.querySelector("#hud-super");
+    if (d.superLeft > 0) {
+      supEl.textContent = `无双觉醒 ${d.superLeft.toFixed(1)}s`;
+      supEl.classList.remove("hidden");
+    } else supEl.classList.add("hidden");
+
+    this.el.querySelector("#hud-synergies").innerHTML = (d.combos ?? []).map((n) => `<span class="syn-chip">${n}</span>`).join("");
+
+    // Cooldowns
     for (let i = 0; i < 3; i++) {
-      const sk = SKILL_MAP[d.skillIds[i]];
-      if (!sk) continue;
-      const ico = q(`#ico-s${i}`);
-      if (ico.dataset.sid !== sk.id) {
-        ico.dataset.sid = sk.id;
-        ico.style.color = sk.color;
-        ico.innerHTML = `<span class="orb-icon" style="display:flex;width:22px;height:22px">${sk.icon}</span>`;
-      }
-      const cd = d.skillCd[i];
-      const maxCd = d.skillMaxCd[i] || 6;
-      const cdEl = q(`#cd-s${i}`);
-      const ring = q(`#ring-s${i}`);
-      ring.setAttribute("stroke", sk.color);
-      if (cd > 0.05) {
-        cdEl.style.display = "flex";
-        cdEl.textContent = cd.toFixed(1);
-        ring.style.strokeDashoffset = `${CIRC * (cd / maxCd)}`;
-      } else {
-        cdEl.style.display = "none";
-        ring.style.strokeDashoffset = "0";
-      }
+      const m = this.el.querySelector(`#cd-s${i + 1}`);
+      if (d.cds[i] > 0.05) {
+        m.textContent = d.cds[i].toFixed(1);
+        m.classList.remove("hidden");
+      } else m.classList.add("hidden");
     }
+    const cdDodge = this.el.querySelector("#cd-dodge");
+    if (d.dodgeCd > 0.05) {
+      cdDodge.textContent = d.dodgeCd.toFixed(1);
+      cdDodge.classList.remove("hidden");
+    } else cdDodge.classList.add("hidden");
 
-    // Ultimate Rage Orb
-    const ultBtn = q("#orb-ult");
-    const ultRing = q("#ring-ult");
-    ultRing.style.strokeDashoffset = `${CIRC * (1 - d.rage / 100)}`;
-    if (d.rage >= 100) {
-      ultBtn.classList.add("ready");
-      q("#lbl-ult").textContent = "无双!";
-    } else {
-      ultBtn.classList.remove("ready");
-      q("#lbl-ult").textContent = `${Math.floor(d.rage)}%`;
-    }
+    const ultBtn = this.el.querySelector("#orb-ult");
+    const ultLbl = this.el.querySelector("#ult-lbl");
+    const ready = d.rage >= 100;
+    ultBtn.classList.toggle("ready", ready);
+    ultLbl.textContent = ready ? "无双" : `${d.rage}%`;
 
     // Boss bar
-    const bossWrap = q("#h-boss");
+    const bw = this.el.querySelector("#hud-boss-wrap");
     if (d.boss) {
-      bossWrap.style.display = "block";
-      q("#h-boss-name").textContent = `${d.boss.name}${d.boss.phase === 2 ? " · 狂暴" : ""}`;
-      q("#h-boss-title").textContent = d.boss.title;
-      q("#h-boss-fill").style.width = `${Math.max(0, (d.boss.hp / d.boss.maxHp) * 100)}%`;
+      bw.classList.remove("hidden");
+      const info = getBossPortraitInfo(d.boss.type);
+      const bi = this.el.querySelector("#hud-boss-img");
+      bi.src = info.src;
+      bi.className = `boss-mini-img ${info.cls}`;
+      this.el.querySelector("#hud-boss-name").textContent = `${d.boss.name}${d.boss.enraged ? "·狂暴" : ""}`;
+      this.el.querySelector("#hud-boss-hp").textContent = `${d.boss.hp}/${d.boss.maxHp}`;
+      this.el.querySelector("#hud-boss-fill").style.width = `${Math.max(0, (d.boss.hp / d.boss.maxHp) * 100)}%`;
     } else {
-      bossWrap.style.display = "none";
+      bw.classList.add("hidden");
     }
   }
 
-  openLevelUp(choices, level, owned) {
-    this.currentChoices = choices;
-    this.activeModal = "levelup";
-    this.modalEl.className = "modal-backdrop";
-    this.modalEl.style.display = "flex";
-    this.modalEl.innerHTML = `
-      <div class="modal-card">
-        <div class="modal-title">战魂晋阶 · Lv.${level}</div>
-        <div class="modal-sub">点选一项武魂词条（桌面可按 1/2/3）</div>
-        <div class="choice-list" id="c-list"></div>
+  showToast(title, sub = "") {
+    if (this.toastEl) this.toastEl.remove();
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+    this.toastEl = document.createElement("div");
+    this.toastEl.className = "toast-banner";
+    this.toastEl.innerHTML = `<strong>${title}</strong>${sub ? `<span>${sub}</span>` : ""}`;
+    this.root.appendChild(this.toastEl);
+    this.toastTimer = setTimeout(() => {
+      if (this.toastEl) { this.toastEl.remove(); this.toastEl = null; }
+    }, 2600);
+  }
+
+  clearOverlay() {
+    if (this.overlayEl) { this.overlayEl.remove(); this.overlayEl = null; }
+  }
+
+  showPause(isPaused) {
+    this.clearOverlay();
+    if (!isPaused) return;
+    this.overlayEl = document.createElement("div");
+    this.overlayEl.className = "modal-backdrop";
+    this.overlayEl.innerHTML = `
+      <div class="settle-box" style="max-width:340px;text-align:center;">
+        <div class="modal-title" style="margin-bottom:12px;">战局暂停</div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <button class="plaque-btn primary" id="p-resume">继续杀敌</button>
+          <button class="plaque-btn" id="p-restart">重新开始</button>
+          <button class="plaque-btn" id="p-city">返回主城</button>
+        </div>
       </div>
     `;
-    const list = this.modalEl.querySelector("#c-list");
-    choices.forEach((b, idx) => {
-      const curLv = owned[b.id] ?? 0;
-      const sc = SCHOOLS[b.school];
-      const rc = RARITY_COLORS[b.rarity];
-      const btn = document.createElement("button");
-      btn.className = "choice-card";
-      btn.style.borderColor = rc;
-      btn.innerHTML = `
-        <div class="choice-top">
-          <span class="school-tag" style="background:${sc.color}">${sc.name}</span>
-          <span style="color:${rc};font-weight:800">${RARITY_LABELS[b.rarity]} · [${idx + 1}]</span>
-        </div>
-        <div class="choice-name">${b.name} <small style="color:#bfb095;font-size:11px">Lv.${curLv + 1}</small></div>
-        <div class="choice-desc">${b.desc(curLv + 1)}</div>
+    this.root.appendChild(this.overlayEl);
+    this.overlayEl.querySelector("#p-resume").addEventListener("click", () => this.engine.togglePause());
+    this.overlayEl.querySelector("#p-restart").addEventListener("click", () => {
+      this.clearOverlay();
+      this.cb.onRestart?.();
+    });
+    this.overlayEl.querySelector("#p-city").addEventListener("click", () => {
+      this.clearOverlay();
+      this.engine.returnToCity();
+    });
+  }
+
+  showLevelUp(choices, level) {
+    this.clearOverlay();
+    this.overlayEl = document.createElement("div");
+    this.overlayEl.className = "modal-backdrop";
+    this.overlayEl.style.flexDirection = "column";
+    this.overlayEl.style.gap = "12px";
+
+    const cardsHtml = choices.map((c, idx) => {
+      const isEvo = c.kind === "evo";
+      const badge = isEvo ? "★ 技能进化!" : c.kind === "active" ? `主动 · Lv.${(c.lv ?? 0) + 1}` : `被动 · Lv.${(c.lv ?? 0) + 1}`;
+      const desc = isEvo ? c.def.desc : c.def.desc((c.lv ?? 0) + 1);
+      return `
+        <button class="scroll-card ${isEvo ? "evo" : ""}" data-pick="${idx}">
+          <span class="scroll-badge">${badge}</span>
+          <div class="scroll-title">${c.def.name}</div>
+          <div class="scroll-desc">${desc}</div>
+          <div style="font-size:10px;color:var(--gold)">按 [${idx + 1}] 或点击选择</div>
+        </button>
       `;
-      btn.addEventListener("click", () => this.engine.selectBlessing(b.id));
-      list.appendChild(btn);
-    });
-  }
+    }).join("");
 
-  quickPick(idx) {
-    if (this.activeModal !== "levelup") return;
-    if (this.currentChoices[idx]) this.engine.selectBlessing(this.currentChoices[idx].id);
-  }
-
-  openPause() {
-    this.activeModal = "paused";
-    this.modalEl.className = "modal-backdrop";
-    this.modalEl.style.display = "flex";
-    this.modalEl.innerHTML = `
-      <div class="modal-card" style="max-width:340px;text-align:center">
-        <div class="modal-title">暂歇整军</div>
-        <div class="modal-sub">${this.engine.currentStage.name}</div>
-        <div class="modal-actions">
-          <button class="tk-btn tk-btn-cta" id="p-resume">继续征战</button>
-          <button class="tk-btn" id="p-restart">重开本关</button>
-          <button class="tk-btn" id="p-map">选关舆图</button>
-          <button class="tk-btn" id="p-home">返回大厅</button>
-        </div>
+    this.overlayEl.innerHTML = `
+      <div style="font-family:var(--font-brush);font-size:clamp(26px,4.5vh,36px);color:var(--gold-hi);letter-spacing:4px;text-shadow:0 3px 12px #000">
+        修为晋升 · Lv.${level}
       </div>
+      <div class="levelup-cards">${cardsHtml}</div>
     `;
-    this.modalEl.querySelector("#p-resume").addEventListener("click", () => this.engine.togglePause());
-    this.modalEl.querySelector("#p-restart").addEventListener("click", () => {
-      if (this.engine.isEndless) this.engine.startEndless();
-      else this.engine.startStage(this.engine.currentStage.id, this.engine.difficulty);
-    });
-    this.modalEl.querySelector("#p-map").addEventListener("click", () => this.onReturnLobby?.("map"));
-    this.modalEl.querySelector("#p-home").addEventListener("click", () => this.onReturnLobby?.("home"));
-  }
-
-  openGameOver(victory, s) {
-    this.activeModal = "gameover";
-    this.modalEl.className = "modal-backdrop";
-    this.modalEl.style.display = "flex";
-    const starsHtml = victory
-      ? `<div class="sum-stars">${[0, 1, 2].map((i) => (i < (s.stars ?? 1) ? "★" : `<span class="off">★</span>`)).join("")}</div>`
-      : "";
-    const nextStage = s.hasNextStage ? STAGES[s.stageId + 1] : null;
-
-    this.modalEl.innerHTML = `
-      <div class="modal-card" style="max-width:380px">
-        <div class="modal-title" style="color:${victory ? "#ffe066" : "#f24b38"}">
-          ${victory ? "大破敌将 · 凯旋" : "力竭陨落"}
-        </div>
-        ${starsHtml}
-        <div class="modal-sub">${s.stageName}${s.difficulty === "hell" ? "（炼狱）" : ""}${s.bonusJade ? ` · 首通 +${s.bonusJade} 魂玉` : ""}</div>
-        <div class="sum-grid">
-          <div class="sum-box"><div class="sum-val">${s.kills}</div><div class="sum-k">本局斩敌</div></div>
-          <div class="sum-box"><div class="sum-val">${s.maxCombo}</div><div class="sum-k">最高连斩</div></div>
-          <div class="sum-box"><div class="sum-val" style="color:#38e0b0">+${s.jadeEarned}</div><div class="sum-k">获得魂玉</div></div>
-          <div class="sum-box"><div class="sum-val">+${s.goldEarned}</div><div class="sum-k">获得铜钱</div></div>
-        </div>
-        <div class="modal-actions">
-          ${nextStage ? `<button class="tk-btn tk-btn-cta" id="g-next">下一关 · ${nextStage.name}</button>` : ""}
-          <button class="tk-btn ${nextStage ? "" : "tk-btn-cta"}" id="g-retry">再战本关</button>
-          <button class="tk-btn" id="g-map">九州舆图</button>
-          <button class="tk-btn" id="g-soul">武魂强化</button>
-        </div>
-      </div>
-    `;
-
-    if (nextStage) {
-      this.modalEl.querySelector("#g-next").addEventListener("click", () => {
-        this.engine.startStage(nextStage.id, this.engine.difficulty);
+    this.root.appendChild(this.overlayEl);
+    this.overlayEl.querySelectorAll("[data-pick]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.dataset.pick);
+        this.clearOverlay();
+        this.engine.chooseLevelUp(idx);
       });
-    }
-    this.modalEl.querySelector("#g-retry").addEventListener("click", () => {
-      if (this.engine.isEndless) this.engine.startEndless();
-      else this.engine.startStage(s.stageId, s.difficulty);
     });
-    this.modalEl.querySelector("#g-map").addEventListener("click", () => this.onReturnLobby?.("map"));
-    this.modalEl.querySelector("#g-soul").addEventListener("click", () => this.onReturnLobby?.("soul"));
+  }
+
+  showSettle(s) {
+    this.clearOverlay();
+    this.overlayEl = document.createElement("div");
+    this.overlayEl.className = "modal-backdrop";
+    const gearHtml = s.gear.length
+      ? s.gear.map((g) => `<span style="color:${RARITIES[g.rarity]?.color ?? "#fff"};font-size:11px;font-weight:700;padding:2px 6px;border:1px solid rgba(255,255,255,0.2)">${g.name}</span>`).join(" ")
+      : `<span style="color:var(--muted);font-size:11px">暂无新装备掉落</span>`;
+
+    this.overlayEl.innerHTML = `
+      <div class="settle-box">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid rgba(232,188,92,0.35);padding-bottom:6px;">
+          <div style="font-family:var(--font-brush);font-size:clamp(26px,4.8vh,36px);color:${s.victory ? "var(--gold-hi)" : "#ff6b6b"};letter-spacing:4px;">
+            ${s.victory ? "大捷归朝" : "壮烈殉国"}
+          </div>
+          <div style="font-size:12px;color:var(--muted)">${s.mapName} · ${s.modeName}</div>
+        </div>
+        <div class="settle-grid">
+          <div class="settle-stat">生存时间<b>${fmtTime(s.durationSec)}</b></div>
+          <div class="settle-stat">斩敌数量<b>${s.kills}</b></div>
+          <div class="settle-stat">局内等级<b>Lv.${s.level}</b></div>
+          <div class="settle-stat">精英斩杀<b>${s.eliteKills}</b></div>
+          <div class="settle-stat">首领斩杀<b>${s.bossKills}</b></div>
+          <div class="settle-stat">获得金币<b>+${s.gold}</b></div>
+          <div class="settle-stat">获得魂石<b>+${s.soul}</b></div>
+          <div class="settle-stat">获得精铁<b>+${s.iron}</b></div>
+          <div class="settle-stat">获得将魂<b>+${s.heroSoul}</b></div>
+          <div class="settle-stat">宝玉/经验<b>+${s.jade}/${s.runXp}</b></div>
+        </div>
+        <div class="info-kv" style="margin-bottom:4px;">本局最佳技能：<strong>${s.bestSkill}</strong></div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
+          <span style="font-size:11px;color:var(--gold)">战利品：</span>${gearHtml}
+        </div>
+        <div style="display:flex;gap:10px;justify-content:center;">
+          <button class="plaque-btn primary" id="s-retry" style="min-width:130px;">再次挑战</button>
+          <button class="plaque-btn" id="s-city" style="min-width:130px;">返回主城</button>
+        </div>
+      </div>
+    `;
+    this.root.appendChild(this.overlayEl);
+    this.overlayEl.querySelector("#s-retry").addEventListener("click", () => {
+      this.clearOverlay();
+      this.cb.onRestart?.();
+    });
+    this.overlayEl.querySelector("#s-city").addEventListener("click", () => {
+      this.clearOverlay();
+      this.engine.returnToCity();
+    });
   }
 }

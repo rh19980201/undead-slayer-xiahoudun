@@ -1,6 +1,22 @@
-// High-craft v2 pixel-art sprites with multi-tone specular armor, bold silhouettes, 6 unique Bosses, and portrait export.
+// V4.0 HD-2D inked dark-fantasy warrior sprites (2x resolution) for 4 Generals,
+// Cavalry, Elites, 8 Bosses, Explosive Barrels, Treasure Chests, and Autonomous Summon Allies.
 
-const OUTLINE = "#120c10";
+const HERO_PORTRAIT_CACHE = new Map();
+
+export function getBossPortraitInfo(type) {
+  const map = {
+    zhangjiao: { src: "./assets/boss-zhangjiao.webp", cls: "" },
+    lubu: { src: "./assets/boss-lubu.webp", cls: "" },
+    zhouyu: { src: "./assets/boss-zhangjiao.webp", cls: "portrait-tint-crimson" },
+    zhangliao: { src: "./assets/boss-huaxiong.webp", cls: "portrait-tint-steel" },
+    zhugeliang_boss: { src: "./assets/boss-zhangjiao.webp", cls: "portrait-tint-jade" },
+    xieshen: { src: "./assets/boss-lubu.webp", cls: "portrait-tint-void" },
+    dongzhuo: { src: "./assets/boss-huaxiong.webp", cls: "" },
+    caocao: { src: "./assets/boss-lubu.webp", cls: "portrait-tint-steel" },
+    huaxiong: { src: "./assets/boss-huaxiong.webp", cls: "" },
+  };
+  return map[type] ?? map.huaxiong;
+}
 
 function makeCanvas(w, h) {
   const c = document.createElement("canvas");
@@ -9,473 +25,564 @@ function makeCanvas(w, h) {
   return c;
 }
 
-function addOutlineAndBake(srcCanvas, flashColor = "#fff8dc") {
-  const w = srcCanvas.width;
-  const h = srcCanvas.height;
-  const out = makeCanvas(w, h);
-  const ctx = out.getContext("2d");
-  const sCtx = srcCanvas.getContext("2d");
-  const src = sCtx.getImageData(0, 0, w, h);
-  const dst = ctx.createImageData(w, h);
-  const sd = src.data;
-  const dd = dst.data;
-
-  const or = parseInt(OUTLINE.slice(1, 3), 16);
-  const og = parseInt(OUTLINE.slice(3, 5), 16);
-  const ob = parseInt(OUTLINE.slice(5, 7), 16);
-
-  const hasAlpha = (x, y) => {
-    if (x < 0 || y < 0 || x >= w || y >= h) return false;
-    return sd[(y * w + x) * 4 + 3] > 24;
-  };
-
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const idx = (y * w + x) * 4;
-      if (sd[idx + 3] > 24) {
-        dd[idx] = sd[idx];
-        dd[idx + 1] = sd[idx + 1];
-        dd[idx + 2] = sd[idx + 2];
-        dd[idx + 3] = 255;
-      } else if (
-        hasAlpha(x - 1, y) ||
-        hasAlpha(x + 1, y) ||
-        hasAlpha(x, y - 1) ||
-        hasAlpha(x, y + 1)
-      ) {
-        dd[idx] = or;
-        dd[idx + 1] = og;
-        dd[idx + 2] = ob;
-        dd[idx + 3] = 255;
-      }
-    }
-  }
-  ctx.putImageData(dst, 0, 0);
-
-  const flash = makeCanvas(w, h);
-  const fCtx = flash.getContext("2d");
-  const fImg = fCtx.createImageData(w, h);
-  const fr = parseInt(flashColor.slice(1, 3), 16);
-  const fg = parseInt(flashColor.slice(3, 5), 16);
-  const fb = parseInt(flashColor.slice(5, 7), 16);
-  for (let i = 0; i < dd.length; i += 4) {
-    if (dd[i + 3] > 24) {
-      fImg.data[i] = fr;
-      fImg.data[i + 1] = fg;
-      fImg.data[i + 2] = fb;
-      fImg.data[i + 3] = 255;
-    }
-  }
-  fCtx.putImageData(fImg, 0, 0);
-
-  return { normal: out, flash, w, h };
+function bakeWithFlash(src, flashColor = "#fff6dc") {
+  const flash = makeCanvas(src.width, src.height);
+  const ctx = flash.getContext("2d");
+  ctx.drawImage(src, 0, 0);
+  ctx.globalCompositeOperation = "source-in";
+  ctx.fillStyle = flashColor;
+  ctx.fillRect(0, 0, src.width, src.height);
+  return { normal: src, flash, w: src.width, h: src.height };
 }
 
-function r(ctx, x, y, w, h, color) {
-  ctx.fillStyle = color;
-  ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
-}
-
-function drawWarBlade(ctx, x, y, angle, len, width, edgeCol, bodyCol, ridgeCol, hiltCol = "#e3b354") {
+function drawCurvedBlade(ctx, x, y, angle, len, width, bodyCol, ridgeCol, goldCol = "#e8bc5c", tassel = "#d93426") {
   ctx.save();
-  ctx.translate(Math.round(x), Math.round(y));
+  ctx.translate(x, y);
   ctx.rotate(angle);
-  // Wrapped grip + pommel
-  r(ctx, -6, -1, 7, 3, "#5e221d");
-  r(ctx, -7, -2, 2, 5, hiltCol);
-  // Guard
-  r(ctx, 1, -4, 3, 8, hiltCol);
-  r(ctx, 2, -3, 1, 6, "#fff0a8");
-  // Heavy curved Three Kingdoms Dadao blade
-  for (let i = 0; i < len; i++) {
-    const curve = Math.floor((i * i) / (len * 5.2));
-    const taper = i > len - 5 ? Math.max(2, width + 1 - Math.floor((i - (len - 5)) * 0.85)) : width;
-    const widen = i > len - 10 && i <= len - 5 ? 1 : 0;
-    const bw = taper + widen;
-    const topY = -Math.floor(bw / 2) - curve;
-    r(ctx, 4 + i, topY, 1, bw, bodyCol);
-    r(ctx, 4 + i, topY, 1, 1, ridgeCol);
-    r(ctx, 4 + i, topY + bw - 1, 1, 1, edgeCol);
-  }
-  // Glowing tassel from pommel
-  r(ctx, -9, 1, 2, 4, "#e63b2e");
-  r(ctx, -10, 4, 2, 2, "#ffd95c");
+  ctx.strokeStyle = "#10090c";
+  ctx.lineWidth = 2;
+  ctx.fillStyle = "#4d1d18";
+  ctx.fillRect(-14, -3, 15, 6);
+  ctx.strokeRect(-14, -3, 15, 6);
+  ctx.strokeStyle = tassel;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(-15, 2);
+  ctx.quadraticCurveTo(-22, 8, -18, 15);
+  ctx.stroke();
+
+  ctx.fillStyle = goldCol;
+  ctx.strokeStyle = "#10090c";
+  ctx.lineWidth = 2;
+  ctx.fillRect(0, -8, 6, 16);
+  ctx.strokeRect(0, -8, 6, 16);
+
+  ctx.beginPath();
+  ctx.moveTo(6, -width * 0.45);
+  ctx.quadraticCurveTo(6 + len * 0.55, -width * 0.65, 6 + len, -width * 1.15);
+  ctx.lineTo(6 + len + 7, -width * 0.08);
+  ctx.quadraticCurveTo(6 + len * 0.6, width * 0.72, 6, width * 0.48);
+  ctx.closePath();
+  const g = ctx.createLinearGradient(0, -width, 0, width);
+  g.addColorStop(0, ridgeCol);
+  g.addColorStop(0.6, bodyCol);
+  g.addColorStop(1, "#ffffff");
+  ctx.fillStyle = g;
+  ctx.fill();
+  ctx.stroke();
   ctx.restore();
 }
 
-// ---------- 夏侯惇 (Xiahou Dun) — Heroic 46x52 Pixel Sprite ----------
-function bakeXiahouDun(pose) {
-  const c = makeCanvas(48, 52);
+function drawHero(heroId, pose) {
+  const W = 96;
+  const H = 108;
+  const c = makeCanvas(W, H);
   const ctx = c.getContext("2d");
-  const ox = 24;
-  const oy = 47;
+  const ox = 48;
+  const oy = 96;
 
-  let bob = 0;
-  let lean = 0;
-  let legL = 0;
-  let legR = 0;
-  let bladeAngle = -0.35;
-  let bxOff = 6;
-  let byOff = -15;
-  let glint = false;
+  const themes = {
+    xiahoudun: { armor: "#32384a", hi: "#5c6680", cloth: "#a81f1a", trim: "#e8bc5c", eye: "#ffd95c", skin: "#dfa880", hair: "#1f1b24", weapon: "blade" },
+    zhaoyun: { armor: "#7e95b0", hi: "#d6e9ff", cloth: "#2878b8", trim: "#e6f5ff", eye: "#9ee3ff", skin: "#e6b896", hair: "#1e222e", weapon: "spear" },
+    guanyu: { armor: "#1f6148", hi: "#36a87a", cloth: "#1a5c3d", trim: "#f0ca75", eye: "#ffdc6b", skin: "#c97461", hair: "#19191f", weapon: "crescent", beard: true },
+    zhugeliang: { armor: "#d4cbb8", hi: "#fff8e8", cloth: "#28405c", trim: "#f0ca75", eye: "#7ef7de", skin: "#e8c5a5", hair: "#21212b", weapon: "fan", crown: true },
+  };
+  const th = themes[heroId] ?? themes.xiahoudun;
 
-  switch (pose) {
-    case "idle0": bob = 0; bladeAngle = -0.38; break;
-    case "idle1": bob = 1; bladeAngle = -0.28; break;
-    case "run0": bob = -2; legL = -4; legR = 4; lean = 2; bladeAngle = -0.82; bxOff = 5; break;
-    case "run1": bob = 0; legL = 0; legR = 0; lean = 2; bladeAngle = -0.7; bxOff = 5; break;
-    case "run2": bob = -2; legL = 4; legR = -4; lean = 2; bladeAngle = -0.88; bxOff = 5; break;
-    case "run3": bob = 0; legL = 1; legR = -1; lean = 2; bladeAngle = -0.65; bxOff = 5; break;
-    case "windup": bob = 2; legL = -4; legR = 3; lean = -3; bladeAngle = -2.45; bxOff = -4; byOff = -21; glint = true; break;
-    case "slash0": bob = 1; legL = -5; legR = 5; lean = 4; bladeAngle = 0.18; bxOff = 9; byOff = -15; break;
-    case "slash1": bob = 1; legL = -4; legR = 5; lean = 3; bladeAngle = -1.05; bxOff = 8; byOff = -18; break;
-    case "spin": bob = 0; legL = -4; legR = 4; lean = 2; bladeAngle = 0.05; bxOff = 10; byOff = -13; break;
-    case "slam": bob = 3; legL = -5; legR = 5; lean = 4; bladeAngle = 0.65; bxOff = 9; byOff = -11; glint = true; break;
-    case "dash": bob = 2; legL = -6; legR = 3; lean = 5; bladeAngle = -2.9; bxOff = -5; byOff = -13; break;
-  }
+  let bob = 0, lean = 0, legL = 0, legR = 0, wAng = -0.35, bxOff = 12, byOff = -32;
+  if (pose === "idle1") { bob = 2; wAng = -0.26; }
+  else if (pose === "run0") { bob = -3; legL = -8; legR = 9; lean = 4; wAng = -0.8; }
+  else if (pose === "run1") { lean = 4; wAng = -0.65; }
+  else if (pose === "run2") { bob = -3; legL = 9; legR = -8; lean = 4; wAng = -0.86; }
+  else if (pose === "run3") { legL = 2; legR = -2; lean = 4; wAng = -0.62; }
+  else if (pose === "slash") { bob = 2; legL = -10; legR = 10; lean = 7; wAng = 0.2; bxOff = 18; byOff = -28; }
+  else if (pose === "dash") { bob = 4; legL = -12; legR = 8; lean = 10; wAng = -2.8; bxOff = -8; byOff = -26; }
 
   const bx = ox + lean;
   const by = oy + bob;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.strokeStyle = "#10090c";
+  ctx.lineWidth = 2.6;
 
-  // Greaves & Armored Boots
-  r(ctx, ox - 6 + legL, oy - 11, 5, 11, "#2f3547");
-  r(ctx, ox - 6 + legL, oy - 10, 2, 8, "#4c5570");
-  r(ctx, ox - 6 + legL, oy - 7, 5, 2, "#d8a856");
-  r(ctx, ox - 6 + legL, oy - 3, 6, 3, "#1f222e");
+  // Flowing cloak behind torso
+  ctx.fillStyle = th.cloth;
+  ctx.beginPath();
+  ctx.moveTo(bx - 12, by - 50);
+  ctx.quadraticCurveTo(bx - 28 - (pose === "dash" ? 10 : 0), by - 26, bx - 22 - (bob * 2), by - 6);
+  ctx.lineTo(bx + 2, by - 12);
+  ctx.lineTo(bx + 6, by - 48);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
 
-  r(ctx, ox + 1 + legR, oy - 11, 5, 11, "#3d4459");
-  r(ctx, ox + 2 + legR, oy - 10, 2, 8, "#677294");
-  r(ctx, ox + 1 + legR, oy - 7, 5, 2, "#f0c265");
-  r(ctx, ox + 1 + legR, oy - 3, 6, 3, "#252936");
-
-  // Flowing Armored Tassets (裙甲)
-  r(ctx, bx - 7, by - 14, 14, 5, "#8f1d20");
-  r(ctx, bx - 6, by - 13, 4, 4, "#c9332b");
-  r(ctx, bx + 2, by - 13, 4, 4, "#c9332b");
-  r(ctx, bx - 2, by - 13, 4, 4, "#2e3547");
-  r(ctx, bx - 1, by - 12, 2, 3, "#f0c265");
-
-  // Armored Torso (Wei dark-steel + gold breastplate)
-  r(ctx, bx - 7, by - 25, 14, 12, "#2f364a");
-  r(ctx, bx - 6, by - 24, 12, 10, "#4a5470");
-  r(ctx, bx - 5, by - 23, 6, 5, "#6b799e"); // specular chest highlight
-  // Bronze rib trims + crimson sash
-  r(ctx, bx - 6, by - 16, 12, 3, "#b82925");
-  r(ctx, bx - 3, by - 17, 6, 4, "#e3b354");
-  r(ctx, bx - 1, by - 16, 2, 2, "#fff0a8");
-  r(ctx, bx - 7, by - 24, 14, 1, "#d8a856");
-
-  // Ornate Lion-Head Pauldrons
-  r(ctx, bx - 10, by - 26, 6, 7, "#4b5570");
-  r(ctx, bx - 10, by - 26, 6, 2, "#f0c265");
-  r(ctx, bx - 9, by - 23, 3, 2, "#b82925");
-  r(ctx, bx + 4, by - 26, 6, 7, "#5e6a8c");
-  r(ctx, bx + 4, by - 26, 6, 2, "#f0c265");
-  r(ctx, bx + 6, by - 23, 3, 2, "#b82925");
-
-  // Neck Scarf (Crimson collar)
-  r(ctx, bx - 6, by - 27, 12, 3, "#c9332b");
-  r(ctx, bx - 5, by - 27, 10, 1, "#f25a41");
-
-  // Head & Face
-  r(ctx, bx - 5, by - 36, 10, 10, "#d49c74");
-  r(ctx, bx - 4, by - 35, 8, 8, "#ebb892");
-  r(ctx, bx - 4, by - 31, 4, 4, "#c98e68"); // jawline shade
-  // Iconic black eyepatch strap & patch
-  r(ctx, bx - 5, by - 33, 10, 1, "#1c1519");
-  r(ctx, bx - 4, by - 33, 4, 4, "#1c1519");
-  r(ctx, bx - 3, by - 32, 2, 1, "#4d3e47");
-  // Fierce sharp right eye
-  r(ctx, bx + 2, by - 32, 3, 2, "#ffffff");
-  r(ctx, bx + 3, by - 32, 2, 2, "#1c1519");
-  r(ctx, bx + 1, by - 34, 4, 1, "#2a1e24"); // fierce brow
-  // Crimson headband + swept tail
-  r(ctx, bx - 6, by - 35, 12, 2, "#d9342b");
-  r(ctx, bx - 10, by - 34, 5, 2, "#b82925");
-  r(ctx, bx - 13, by - 32, 4, 2, "#eb4f42");
-  // Sculpted wild hair & gold crown topknot
-  r(ctx, bx - 6, by - 40, 12, 5, "#1f1d29");
-  r(ctx, bx - 5, by - 41, 10, 3, "#343245");
-  r(ctx, bx - 2, by - 44, 5, 4, "#242130");
-  r(ctx, bx - 3, by - 42, 6, 2, "#f0c265");
-  r(ctx, bx - 1, by - 46, 3, 2, "#d9342b"); // hair plume tuft
-
-  // Broad Three Kingdoms Dadao War-Blade
-  drawWarBlade(ctx, bx + bxOff, by + byOff, bladeAngle, 20, 4, "#ffffff", "#7582a1", "#dce6fa", "#f0c265");
-  // Armored Gauntlet Hand
-  r(ctx, bx + bxOff - 2, by + byOff - 2, 4, 4, "#e3b354");
-  r(ctx, bx + bxOff - 1, by + byOff - 1, 2, 2, "#fff0a8");
-
-  if (glint) {
-    r(ctx, bx + bxOff + 8, by + byOff - 18, 2, 10, "#ffffff");
-    r(ctx, bx + bxOff + 4, by + byOff - 14, 10, 2, "#ffd95c");
+  // Legs / Scholar robe
+  if (heroId === "zhugeliang") {
+    ctx.fillStyle = th.armor;
+    ctx.beginPath();
+    ctx.moveTo(bx - 14, by - 44);
+    ctx.lineTo(bx + 14, by - 44);
+    ctx.lineTo(bx + 18, oy - 4);
+    ctx.lineTo(bx - 18, oy - 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = th.cloth;
+    ctx.fillRect(bx - 5, by - 44, 10, 42);
+  } else {
+    for (const [lx, col] of [[ox - 8 + legL, "#242836"], [ox + 7 + legR, "#353a4f"]]) {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(lx - 5, by - 22);
+      ctx.lineTo(lx + 5, by - 22);
+      ctx.lineTo(lx + 6, oy - 3);
+      ctx.lineTo(lx - 6, oy - 3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = th.trim;
+      ctx.fillRect(lx - 5, oy - 13, 10, 3);
+    }
+    ctx.fillStyle = th.cloth;
+    ctx.beginPath();
+    ctx.moveTo(bx - 13, by - 28);
+    ctx.lineTo(bx + 13, by - 28);
+    ctx.lineTo(bx + 17, by - 11);
+    ctx.lineTo(bx, by - 10);
+    ctx.lineTo(bx - 17, by - 11);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
   }
 
-  return addOutlineAndBake(c, "#fff5db");
+  // Torso
+  const g = ctx.createLinearGradient(bx - 14, by - 50, bx + 14, by - 26);
+  g.addColorStop(0, th.hi);
+  g.addColorStop(0.55, th.armor);
+  g.addColorStop(1, "#1c1c24");
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(bx - 15, by - 50);
+  ctx.lineTo(bx + 15, by - 50);
+  ctx.lineTo(bx + 11, by - 26);
+  ctx.lineTo(bx - 11, by - 26);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = th.trim;
+  ctx.fillRect(bx - 12, by - 30, 24, 5);
+  for (const s of [-1, 1]) {
+    ctx.fillStyle = th.armor;
+    ctx.beginPath();
+    ctx.ellipse(bx + s * 15, by - 47, 9, 7, s * 0.25, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Head
+  ctx.fillStyle = th.skin;
+  ctx.beginPath();
+  ctx.roundRect(bx - 9, by - 71, 18, 19, 6);
+  ctx.fill();
+  ctx.stroke();
+
+  if (heroId === "xiahoudun") {
+    ctx.fillStyle = "#171115";
+    ctx.beginPath();
+    ctx.ellipse(bx - 4, by - 63, 4.2, 3.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = th.cloth;
+    ctx.fillRect(bx - 10, by - 69, 20, 4.5);
+  }
+  ctx.fillStyle = th.eye;
+  ctx.fillRect(bx + 3, by - 64, 4, 2.5);
+  if (heroId !== "xiahoudun") ctx.fillRect(bx - 6, by - 64, 4, 2.5);
+
+  if (th.beard) {
+    ctx.fillStyle = "#19191f";
+    ctx.beginPath();
+    ctx.moveTo(bx - 5, by - 56);
+    ctx.quadraticCurveTo(bx, by - 32, bx + 5, by - 56);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Headgear
+  ctx.fillStyle = heroId === "guanyu" ? th.cloth : th.hair;
+  ctx.beginPath();
+  ctx.moveTo(bx - 11, by - 68);
+  ctx.quadraticCurveTo(bx, by - (th.crown ? 92 : 84), bx + 11, by - 68);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = th.trim;
+  ctx.fillRect(bx - 5, by - 82, 10, 3.5);
+
+  // Signature Weapon!
+  if (th.weapon === "blade") {
+    drawCurvedBlade(ctx, bx + bxOff, by + byOff, wAng, 34, 9, "#7482a1", "#e6eefc", th.trim, th.cloth);
+  } else if (th.weapon === "spear") {
+    ctx.save();
+    ctx.translate(bx + bxOff, by + byOff);
+    ctx.rotate(wAng - 0.1);
+    ctx.fillStyle = "#3a4559";
+    ctx.fillRect(-16, -2, 54, 4);
+    ctx.fillStyle = "#e3f7ff";
+    ctx.beginPath();
+    ctx.moveTo(36, -6);
+    ctx.lineTo(54, 0);
+    ctx.lineTo(36, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  } else if (th.weapon === "crescent") {
+    ctx.save();
+    ctx.translate(bx + bxOff, by + byOff);
+    ctx.rotate(wAng);
+    ctx.fillStyle = "#5c3b1e";
+    ctx.fillRect(-18, -2.5, 48, 5);
+    ctx.fillStyle = "#3cd9ab";
+    ctx.beginPath();
+    ctx.moveTo(24, -4);
+    ctx.quadraticCurveTo(44, -18, 54, -2);
+    ctx.quadraticCurveTo(40, 12, 24, 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  } else if (th.weapon === "fan") {
+    ctx.save();
+    ctx.translate(bx + bxOff, by + byOff);
+    ctx.rotate(wAng + 0.15);
+    ctx.fillStyle = "#fff8e8";
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, 22, -0.75, 0.75);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#f0ca75";
+    ctx.fillRect(-6, -2, 10, 4);
+    ctx.restore();
+  }
+
+  return bakeWithFlash(c);
 }
 
-// ---------- 7 Undead Enemies (Brighter, High-Contrast Silhouettes) ----------
-function bakeEnemy(type, frame) {
-  const isBoss = ["huaxiong", "xurong", "yanliang", "zhangjiao", "zhouyu", "lubu"].includes(type);
-  const w = isBoss ? 60 : 34;
-  const h = isBoss ? 68 : 40;
-  const c = makeCanvas(w, h);
+/** Generate high-craft inked hero medallion portrait (uses real WebP for Xiahou Dun!). */
+export function getHeroPortraitUrl(heroId) {
+  if (heroId === "xiahoudun") return "./assets/hero-portrait.webp";
+  if (HERO_PORTRAIT_CACHE.has(heroId)) return HERO_PORTRAIT_CACHE.get(heroId);
+
+  const c = makeCanvas(192, 192);
   const ctx = c.getContext("2d");
-  const ox = Math.floor(w / 2);
-  const oy = h - 4;
-  const bob = frame === 1 ? 1 : 0;
-  const leg = frame === 1 ? 2 : -2;
+  const bgPal = {
+    zhaoyun: ["#14283b", "#2a567a", "#7cc8ff"],
+    guanyu: ["#122e23", "#1d5c42", "#52e0aa"],
+    zhugeliang: ["#242014", "#4a3f22", "#ffdc6b"],
+  }[heroId] ?? ["#241818", "#4d2820", "#d9a952"];
 
-  if (type === "footman") {
-    r(ctx, ox - 4 + leg, oy - 9, 4, 9, "#484e4c");
-    r(ctx, ox + 1 - leg, oy - 9, 4, 9, "#363c3a");
-    r(ctx, ox - 5, oy - 19 + bob, 10, 11, "#6b6654");
-    r(ctx, ox - 4, oy - 18 + bob, 8, 6, "#8c8469");
-    r(ctx, ox - 4, oy - 26 + bob, 8, 8, "#8fb398");
-    r(ctx, ox - 5, oy - 29 + bob, 10, 4, "#5d574b");
-    r(ctx, ox - 1, oy - 31 + bob, 2, 3, "#b83b32");
-    r(ctx, ox + 1, oy - 24 + bob, 3, 2, "#7ef7de");
-    drawWarBlade(ctx, ox + 5, oy - 14 + bob, frame ? -0.15 : -0.55, 11, 2, "#d8f0e8", "#6d7873", "#9cb0a8", "#8f754d");
-  } else if (type === "archer") {
-    r(ctx, ox - 3 + leg, oy - 9, 3, 9, "#dcd6c2");
-    r(ctx, ox + 1 - leg, oy - 9, 3, 9, "#c4beaa");
-    r(ctx, ox - 4, oy - 19 + bob, 8, 10, "#594b42");
-    r(ctx, ox - 4, oy - 18 + bob, 8, 1, "#f2ebd4");
-    r(ctx, ox - 4, oy - 15 + bob, 8, 1, "#f2ebd4");
-    r(ctx, ox - 4, oy - 12 + bob, 8, 1, "#f2ebd4");
-    r(ctx, ox - 4, oy - 27 + bob, 8, 8, "#f2ebd4");
-    r(ctx, ox - 5, oy - 28 + bob, 10, 3, "#785a3a");
-    r(ctx, ox + 1, oy - 24 + bob, 3, 2, "#ff7840");
-    // Bow
-    r(ctx, ox + 6, oy - 24 + bob, 2, 17, "#9e6b3b");
-    r(ctx, ox + 8, oy - 21 + bob, 1, 11, "#c48a4f");
-    r(ctx, ox + 5, oy - 23 + bob, 1, 15, "#f2ebd4");
-  } else if (type === "ghoul") {
-    r(ctx, ox - 5 + leg, oy - 7, 4, 7, "#633c48");
-    r(ctx, ox + 1 - leg, oy - 7, 4, 7, "#4d2c37");
-    r(ctx, ox - 4, oy - 15 + bob, 10, 9, "#8f4857");
-    r(ctx, ox - 3, oy - 14 + bob, 6, 5, "#b35b6b");
-    r(ctx, ox - 1, oy - 22 + bob, 8, 7, "#ba7b88");
-    r(ctx, ox + 4, oy - 20 + bob, 2, 2, "#ff4733");
-    r(ctx, ox + 7, oy - 13 + bob, 5, 2, "#e8d2d5");
-    r(ctx, ox + 8, oy - 9 + bob, 4, 2, "#e63b2e");
-  } else if (type === "shield") {
-    r(ctx, ox - 5 + leg, oy - 9, 5, 9, "#363c4f");
-    r(ctx, ox + 1 - leg, oy - 9, 5, 9, "#2a2f3d");
-    r(ctx, ox - 6, oy - 21 + bob, 12, 13, "#4d5670");
-    r(ctx, ox - 5, oy - 29 + bob, 10, 8, "#77917d");
-    r(ctx, ox - 6, oy - 32 + bob, 12, 5, "#4d5670");
-    r(ctx, ox + 1, oy - 26 + bob, 3, 2, "#ffd95c");
-    // Big bronze-rimmed tower shield
-    r(ctx, ox + 4, oy - 24 + bob, 7, 20, "#d8a856");
-    r(ctx, ox + 5, oy - 22 + bob, 5, 16, "#394157");
-    r(ctx, ox + 6, oy - 19 + bob, 3, 10, "#f0c265");
-  } else if (type === "bomber") {
-    r(ctx, ox - 4 + leg, oy - 7, 4, 7, "#543025");
-    r(ctx, ox + 1 - leg, oy - 7, 4, 7, "#40231b");
-    r(ctx, ox - 6, oy - 19 + bob, 12, 12, "#8c2c1c");
-    r(ctx, ox - 5, oy - 17 + bob, 10, 8, frame ? "#ff9238" : "#f2561d");
-    r(ctx, ox - 3, oy - 15 + bob, 6, 4, "#fff06e");
-    r(ctx, ox - 4, oy - 26 + bob, 8, 7, "#915d4e");
-    r(ctx, ox + 1, oy - 24 + bob, 3, 2, "#fff06e");
-  } else if (type === "warlock") {
-    r(ctx, ox - 6, oy - 19 + bob, 12, 18, "#382c1a");
-    r(ctx, ox - 5, oy - 18 + bob, 10, 15, "#dbab32");
-    r(ctx, ox - 1, oy - 18 + bob, 3, 16, "#292014");
-    r(ctx, ox - 4, oy - 27 + bob, 8, 8, "#a2bd9f");
-    r(ctx, ox - 5, oy - 31 + bob, 10, 5, "#f2c84b");
-    r(ctx, ox - 7, oy - 28 + bob, 3, 6, "#dbab32");
-    r(ctx, ox + 1, oy - 24 + bob, 3, 2, "#7ef7de");
-    r(ctx, ox + 6, oy - 31 + bob, 2, 27, "#6e4d29");
-    r(ctx, ox + 5, oy - 34 + bob, 5, 5, frame ? "#ffffff" : "#7ef7de");
-  } else if (type === "reaper") {
-    r(ctx, ox - 6, oy - 21 + bob, 12, 18, "#2d283d");
-    r(ctx, ox - 7, oy - 10 + bob, 14, 7, "#1f1b2b");
-    r(ctx, ox - 4, oy - 29 + bob, 8, 8, "#181424");
-    r(ctx, ox - 5, oy - 30 + bob, 10, 3, "#4f4669");
-    r(ctx, ox + 0, oy - 26 + bob, 3, 2, "#ff5e6c");
-    r(ctx, ox + 6, oy - 31 + bob, 2, 28, "#7a6452");
-    r(ctx, ox + 1, oy - 33 + bob, 11, 3, "#9ef7f0");
-    r(ctx, ox - 1, oy - 30 + bob, 5, 2, "#44d4a6");
-  }
+  const g = ctx.createRadialGradient(96, 86, 12, 96, 96, 120);
+  g.addColorStop(0, bgPal[1]);
+  g.addColorStop(1, bgPal[0]);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 192, 192);
 
-  // ---- 6 Towering Three Kingdoms Bosses ----
-  else if (type === "huaxiong") {
-    r(ctx, ox - 11 + leg, oy - 15, 8, 15, "#3a3034");
-    r(ctx, ox + 3 - leg, oy - 15, 8, 15, "#2b2326");
-    r(ctx, ox - 13, oy - 36 + bob, 26, 22, "#4d383c");
-    r(ctx, ox - 11, oy - 34 + bob, 22, 14, "#853830");
-    r(ctx, ox - 11, oy - 24 + bob, 22, 4, "#e3b354");
-    r(ctx, ox - 18, oy - 38 + bob, 8, 10, "#5e5356");
-    r(ctx, ox + 10, oy - 38 + bob, 8, 10, "#5e5356");
-    r(ctx, ox - 16, oy - 42 + bob, 3, 5, "#f0c265");
-    r(ctx, ox + 13, oy - 42 + bob, 3, 5, "#f0c265");
-    r(ctx, ox - 7, oy - 48 + bob, 14, 12, "#809c82");
-    r(ctx, ox - 8, oy - 53 + bob, 16, 6, "#5c524f");
-    r(ctx, ox - 12, oy - 57 + bob, 5, 6, "#f0c265");
-    r(ctx, ox + 7, oy - 57 + bob, 5, 6, "#f0c265");
-    r(ctx, ox - 4, oy - 44 + bob, 3, 2, "#ff6838");
-    r(ctx, ox + 2, oy - 44 + bob, 3, 2, "#ff6838");
-    r(ctx, ox + 13, oy - 42 + bob, 3, 36, "#593b22");
-    r(ctx, ox + 8, oy - 48 + bob, 14, 11, "#9aa5b8");
-    r(ctx, ox + 9, oy - 46 + bob, 12, 2, "#ffffff");
-  } else if (type === "xurong") {
-    r(ctx, ox - 10 + leg, oy - 14, 8, 14, "#3b231d");
-    r(ctx, ox + 2 - leg, oy - 14, 8, 14, "#2b1914");
-    r(ctx, ox - 12, oy - 36 + bob, 24, 22, "#592219");
-    r(ctx, ox - 10, oy - 34 + bob, 20, 15, "#b83b1e");
-    r(ctx, ox - 5, oy - 30 + bob, 10, 7, frame ? "#fff06e" : "#ff8d33");
-    r(ctx, ox - 17, oy - 37 + bob, 7, 10, "#e3b354");
-    r(ctx, ox + 10, oy - 37 + bob, 7, 10, "#e3b354");
-    r(ctx, ox - 7, oy - 47 + bob, 14, 11, "#8f6556");
-    r(ctx, ox - 8, oy - 54 + bob, 16, 7, "#3b2824");
-    r(ctx, ox - 3, oy - 59 + bob, 6, 6, "#ff7828");
-    r(ctx, ox - 4, oy - 43 + bob, 3, 2, "#fff06e");
-    r(ctx, ox + 2, oy - 43 + bob, 3, 2, "#fff06e");
-    // Blazing fire glaive
-    r(ctx, ox + 13, oy - 48 + bob, 3, 42, "#4a2c1c");
-    r(ctx, ox + 10, oy - 56 + bob, 9, 14, "#f2561d");
-    r(ctx, ox + 12, oy - 54 + bob, 5, 10, "#ffe26b");
-  } else if (type === "yanliang") {
-    r(ctx, ox - 11 + leg, oy - 15, 8, 15, "#263345");
-    r(ctx, ox + 3 - leg, oy - 15, 8, 15, "#1b2433");
-    r(ctx, ox - 13, oy - 37 + bob, 26, 22, "#2f4159");
-    r(ctx, ox - 11, oy - 35 + bob, 22, 14, "#4b6991");
-    r(ctx, ox - 11, oy - 24 + bob, 22, 4, "#f0c265");
-    r(ctx, ox - 18, oy - 39 + bob, 8, 11, "#f0c265");
-    r(ctx, ox + 10, oy - 39 + bob, 8, 11, "#f0c265");
-    r(ctx, ox - 7, oy - 49 + bob, 14, 12, "#879cb0");
-    r(ctx, ox - 8, oy - 54 + bob, 16, 6, "#394d69");
-    r(ctx, ox - 2, oy - 60 + bob, 4, 8, "#48b6f7");
-    r(ctx, ox - 4, oy - 44 + bob, 3, 2, "#9ee3ff");
-    r(ctx, ox + 2, oy - 44 + bob, 3, 2, "#9ee3ff");
-    // Great silver blade
-    drawWarBlade(ctx, ox + 14, oy - 24 + bob, frame ? -1.1 : -1.3, 26, 5, "#ffffff", "#7592b5", "#e3f7ff", "#f0c265");
-  } else if (type === "zhangjiao") {
-    r(ctx, ox - 11, oy - 36 + bob, 22, 34, "#302516");
-    r(ctx, ox - 9, oy - 34 + bob, 18, 29, "#e0b02f");
-    r(ctx, ox - 3, oy - 34 + bob, 6, 31, "#241b11");
-    r(ctx, ox - 16, oy - 33 + bob, 7, 19, "#b8891f");
-    r(ctx, ox + 9, oy - 33 + bob, 7, 19, "#b8891f");
-    r(ctx, ox - 7, oy - 20 + bob, 3, 6, "#7ef7de");
-    r(ctx, ox + 4, oy - 20 + bob, 3, 6, "#7ef7de");
-    r(ctx, ox - 7, oy - 47 + bob, 14, 12, "#9cb897");
-    r(ctx, ox - 5, oy - 39 + bob, 10, 8, "#ebe4d5");
-    r(ctx, ox - 9, oy - 53 + bob, 18, 7, "#f0c265");
-    r(ctx, ox - 6, oy - 60 + bob, 12, 8, "#d4a428");
-    r(ctx, ox - 3, oy - 58 + bob, 6, 5, "#7ef7de");
-    r(ctx, ox - 4, oy - 44 + bob, 3, 2, "#fff06e");
-    r(ctx, ox + 2, oy - 44 + bob, 3, 2, "#fff06e");
-    r(ctx, ox + 14, oy - 54 + bob, 3, 49, "#694222");
-    r(ctx, ox + 10, oy - 60 + bob, 11, 9, frame ? "#ffffff" : "#7ef7de");
-    r(ctx, ox + 13, oy - 58 + bob, 5, 5, "#fff06e");
-  } else if (type === "zhouyu") {
-    // Crimson-gold Fleet Admiral
-    r(ctx, ox - 15, oy - 36 + bob, 30, 30, "#6e0f1c");
-    r(ctx, ox - 12, oy - 34 + bob, 24, 24, "#bd222f");
-    r(ctx, ox - 9, oy - 36 + bob, 18, 22, "#ebe0d0");
-    r(ctx, ox - 7, oy - 34 + bob, 14, 18, "#2c2433");
-    r(ctx, ox - 9, oy - 23 + bob, 18, 4, "#f0c265");
-    r(ctx, ox - 15, oy - 37 + bob, 7, 9, "#f0c265");
-    r(ctx, ox + 8, oy - 37 + bob, 7, 9, "#f0c265");
-    r(ctx, ox - 7, oy - 48 + bob, 14, 11, "#dba88c");
-    r(ctx, ox - 8, oy - 53 + bob, 16, 6, "#f0c265");
-    r(ctx, ox - 4, oy - 59 + bob, 8, 7, "#d9342b");
-    r(ctx, ox - 4, oy - 44 + bob, 3, 2, "#ff9238");
-    r(ctx, ox + 2, oy - 44 + bob, 3, 2, "#ff9238");
-    // Flame sword
-    drawWarBlade(ctx, ox + 13, oy - 24 + bob, frame ? -0.9 : -1.1, 24, 4, "#fff06e", "#f2561d", "#ffd95c", "#f0c265");
-  } else if (type === "lubu") {
-    // Demon War God Lu Bu!
-    r(ctx, ox - 20, oy - 40 + bob, 40, 32, "#590915");
-    r(ctx, ox - 16, oy - 38 + bob, 32, 26, "#ab1b2a");
-    r(ctx, ox - 10 + leg, oy - 15, 7, 15, "#261f2c");
-    r(ctx, ox + 3 - leg, oy - 15, 7, 15, "#1d1721");
-    r(ctx, ox - 12, oy - 39 + bob, 24, 25, "#261f2e");
-    r(ctx, ox - 10, oy - 37 + bob, 20, 17, "#472c45");
-    r(ctx, ox - 10, oy - 26 + bob, 20, 4, "#f0c265");
-    r(ctx, ox - 4, oy - 33 + bob, 8, 7, "#ff3b4a");
-    r(ctx, ox - 17, oy - 40 + bob, 8, 10, "#f0c265");
-    r(ctx, ox + 9, oy - 40 + bob, 8, 10, "#f0c265");
-    r(ctx, ox - 7, oy - 50 + bob, 14, 11, "#b89090");
-    r(ctx, ox - 8, oy - 55 + bob, 16, 6, "#f0c265");
-    r(ctx, ox - 4, oy - 46 + bob, 3, 2, "#ff3b4a");
-    r(ctx, ox + 2, oy - 46 + bob, 3, 2, "#ff3b4a");
-    // Towering twin pheasant-tail plumes (雉鸡翎)
-    r(ctx, ox - 11, oy - 62 + bob, 3, 12, "#ff3b2e");
-    r(ctx, ox - 19 - frame, oy - 65 + bob, 9, 4, "#ff8d33");
-    r(ctx, ox + 8, oy - 62 + bob, 3, 12, "#ff3b2e");
-    r(ctx, ox + 10 + frame, oy - 65 + bob, 9, 4, "#ff8d33");
-    // Fangtian Huaji Halberd
-    r(ctx, ox + 16, oy - 58 + bob, 3, 53, "#2b2024");
-    r(ctx, ox + 16, oy - 65 + bob, 3, 10, "#fff0a8");
-    r(ctx, ox + 10, oy - 58 + bob, 6, 8, "#ff4f64");
-    r(ctx, ox + 19, oy - 58 + bob, 6, 8, "#ff4f64");
-  }
+  // Subtle ink brush circle halo
+  ctx.strokeStyle = bgPal[2];
+  ctx.globalAlpha = 0.28;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(96, 96, 76, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
 
-  return addOutlineAndBake(c, "#ffffff");
+  // Draw zoomed inked hero bust cleanly from sprite atlas
+  const spr = drawHero(heroId, "idle0").normal;
+  ctx.drawImage(spr, 16, 4, 64, 64, 16, 20, 160, 160);
+
+  const url = c.toDataURL("image/png");
+  HERO_PORTRAIT_CACHE.set(heroId, url);
+  return url;
 }
 
-let cachedAtlas = null;
-const portraitCache = new Map();
+function bakeEntity(type, frame) {
+  const isBoss = ["zhangjiao", "lubu", "zhouyu", "zhangliao", "zhugeliang_boss", "xieshen", "dongzhuo", "caocao", "huaxiong"].includes(type);
+  const isElite = type === "elite_shield" || type === "elite_warlock";
+  const W = isBoss ? 128 : isElite ? 88 : 68;
+  const H = isBoss ? 140 : isElite ? 100 : 82;
+  const c = makeCanvas(W, H);
+  const ctx = c.getContext("2d");
+  const ox = W / 2;
+  const oy = H - 8;
+  const bob = frame === 1 ? 2 : 0;
+  const leg = frame === 1 ? 4 : -4;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.strokeStyle = "#10090c";
+  ctx.lineWidth = isBoss ? 3 : 2.2;
+
+  if (type === "barrel") {
+    ctx.fillStyle = "#7a2c1c";
+    ctx.beginPath();
+    ctx.roundRect(ox - 16, oy - 36, 32, 34, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#d9a952";
+    ctx.fillRect(ox - 16, oy - 28, 32, 4);
+    ctx.fillRect(ox - 16, oy - 12, 32, 4);
+    ctx.fillStyle = frame ? "#fff06e" : "#ff6b24";
+    ctx.beginPath();
+    ctx.arc(ox, oy - 20, 6, 0, Math.PI * 2);
+    ctx.fill();
+    return bakeWithFlash(c);
+  }
+  if (type === "chest") {
+    ctx.fillStyle = "#5c3314";
+    ctx.beginPath();
+    ctx.roundRect(ox - 20, oy - 30, 40, 28, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#ffdc6b";
+    ctx.fillRect(ox - 20, oy - 20, 40, 4);
+    ctx.fillRect(ox - 5, oy - 24, 10, 12);
+    ctx.strokeRect(ox - 5, oy - 24, 10, 12);
+    return bakeWithFlash(c);
+  }
+  if (type === "ally_spirit" || type === "ally_archer" || type === "ally_wolf") {
+    const col = type === "ally_wolf" ? "#7ef7de" : type === "ally_archer" ? "#62c5ff" : "#3cd9ab";
+    ctx.fillStyle = col;
+    ctx.globalAlpha = 0.88;
+    if (type === "ally_wolf") {
+      ctx.beginPath();
+      ctx.ellipse(ox, oy - 18 + bob, 18, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(ox + 15, oy - 24 + bob, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(ox - 10, oy - 42 + bob);
+      ctx.lineTo(ox + 10, oy - 42 + bob);
+      ctx.lineTo(ox + 14, oy - 4);
+      ctx.lineTo(ox, oy - 10);
+      ctx.lineTo(ox - 14, oy - 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(ox + 1, oy - 34 + bob, 4, 3);
+    }
+    ctx.globalAlpha = 1;
+    return bakeWithFlash(c);
+  }
+
+  if (type === "cavalry") {
+    // Skeletal undead warhorse + rider!
+    ctx.fillStyle = "#3b3538";
+    ctx.beginPath();
+    ctx.ellipse(ox, oy - 22 + bob, 20, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Legs
+    ctx.fillStyle = "#c9c2b2";
+    ctx.fillRect(ox - 14 + leg, oy - 14, 4, 14);
+    ctx.fillRect(ox + 10 - leg, oy - 14, 4, 14);
+    // Rider
+    ctx.fillStyle = "#7a2424";
+    ctx.fillRect(ox - 8, oy - 48 + bob, 16, 20);
+    ctx.strokeRect(ox - 8, oy - 48 + bob, 16, 20);
+    ctx.fillStyle = "#8ca692";
+    ctx.beginPath();
+    ctx.arc(ox, oy - 55 + bob, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#ff4733";
+    ctx.fillRect(ox + 2, oy - 57 + bob, 4, 3);
+    // Long cavalry spear
+    ctx.fillStyle = "#d9e8f5";
+    ctx.fillRect(ox + 4, oy - 36 + bob, 28, 3);
+    return bakeWithFlash(c);
+  }
+
+  if (!isBoss) {
+    const scale = isElite ? 1.28 : 1.0;
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.scale(scale, scale);
+    ctx.translate(-ox, -oy);
+
+    const p = {
+      footman: { body: "#595446", skin: "#829e86", eye: "#7ef7de", helm: "#4a4339" },
+      archer: { body: "#59463c", skin: "#ebe4cf", eye: "#ff7840", helm: "#6e5236" },
+      shield: { body: "#3a4257", skin: "#748f7b", eye: "#ffdc6b", helm: "#3a4257" },
+      elite_shield: { body: "#26334d", skin: "#91b098", eye: "#ff9b42", helm: "#d9a952" },
+      bomber: { body: "#8c2c1c", skin: "#915c4c", eye: "#fff06e", helm: "#4f2119" },
+      elite_warlock: { body: "#b88a1e", skin: "#9cb897", eye: "#7ef7de", helm: "#f0ca75" },
+    }[type] ?? { body: "#595446", skin: "#829e86", eye: "#7ef7de", helm: "#4a4339" };
+
+    ctx.fillStyle = "#292528";
+    ctx.fillRect(ox - 9 + leg, oy - 18, 7, 16);
+    ctx.fillRect(ox + 2 - leg, oy - 18, 7, 16);
+    ctx.fillStyle = p.body;
+    ctx.beginPath();
+    ctx.roundRect(ox - 12, oy - 38 + bob, 24, 22, 4);
+    ctx.fill();
+    ctx.stroke();
+    if (type === "bomber") {
+      ctx.fillStyle = frame ? "#fff06e" : "#ff6b24";
+      ctx.beginPath();
+      ctx.arc(ox, oy - 27 + bob, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = p.skin;
+    ctx.beginPath();
+    ctx.roundRect(ox - 8, oy - 54 + bob, 16, 16, 5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = p.helm;
+    ctx.beginPath();
+    ctx.moveTo(ox - 10, oy - 50 + bob);
+    ctx.quadraticCurveTo(ox, oy - 65 + bob, ox + 10, oy - 50 + bob);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = p.eye;
+    ctx.fillRect(ox + 2, oy - 48 + bob, 4, 3);
+
+    if (type === "shield" || type === "elite_shield") {
+      ctx.fillStyle = "#363e52";
+      ctx.strokeStyle = "#d9a952";
+      ctx.lineWidth = 3;
+      ctx.fillRect(ox + 6, oy - 44 + bob, 13, 36);
+      ctx.strokeRect(ox + 6, oy - 44 + bob, 13, 36);
+    } else if (type === "archer") {
+      ctx.strokeStyle = "#a3703f";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(ox + 10, oy - 32 + bob, 15, -1.3, 1.3);
+      ctx.stroke();
+    } else if (type === "elite_warlock") {
+      ctx.fillStyle = "#7ef7de";
+      ctx.beginPath();
+      ctx.arc(ox + 14, oy - 56 + bob, 6, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      drawCurvedBlade(ctx, ox + 10, oy - 28 + bob, frame ? -0.15 : -0.5, 19, 5, "#636e6b", "#9cb0a8", "#8f7045");
+    }
+    ctx.restore();
+    return bakeWithFlash(c);
+  }
+
+  // Towering Chapter / Hidden Bosses
+  const bp = {
+    zhangjiao: { cape: "#3b2c12", armor: "#d9a92b", trim: "#7ef7de", skin: "#9eb897", eye: "#fff06e" },
+    lubu: { cape: "#6e0a16", armor: "#261d2e", trim: "#ffdc6b", skin: "#bd9696", eye: "#ff3347", plumes: true },
+    zhouyu: { cape: "#8a1422", armor: "#c4242d", trim: "#f5cc73", skin: "#dba88c", eye: "#ff9238" },
+    zhangliao: { cape: "#1d314a", armor: "#344c6b", trim: "#7cc8ff", skin: "#879fb0", eye: "#9ee3ff" },
+    zhugeliang_boss: { cape: "#17332d", armor: "#2d5c50", trim: "#7ef7de", skin: "#a5c2bd", eye: "#fff06e" },
+    xieshen: { cape: "#29071a", armor: "#1f0e24", trim: "#ff4858", skin: "#6e5c78", eye: "#ffdc6b", horns: true },
+    dongzhuo: { cape: "#4d1a18", armor: "#4f3a36", trim: "#e3b354", skin: "#8f8578", eye: "#ff6b33", horns: true },
+    caocao: { cape: "#1c1f2e", armor: "#343b59", trim: "#f0ca75", skin: "#b0a6bd", eye: "#9ee3ff" },
+    huaxiong: { cape: "#4d1a18", armor: "#4d383c", trim: "#e3b354", skin: "#829c82", eye: "#ff6b33", horns: true },
+  }[type];
+
+  ctx.fillStyle = bp.cape;
+  ctx.beginPath();
+  ctx.moveTo(ox - 24, oy - 80 + bob);
+  ctx.lineTo(ox + 24, oy - 80 + bob);
+  ctx.lineTo(ox + 36, oy - 8);
+  ctx.lineTo(ox, oy - 12);
+  ctx.lineTo(ox - 36, oy - 8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = bp.armor;
+  ctx.beginPath();
+  ctx.moveTo(ox - 27, oy - 78 + bob);
+  ctx.lineTo(ox + 27, oy - 78 + bob);
+  ctx.lineTo(ox + 21, oy - 24);
+  ctx.lineTo(ox - 21, oy - 24);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = bp.trim;
+  ctx.fillRect(ox - 21, oy - 48 + bob, 42, 6);
+
+  ctx.fillStyle = bp.skin;
+  ctx.beginPath();
+  ctx.roundRect(ox - 13, oy - 104 + bob, 26, 26, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = bp.trim;
+  ctx.beginPath();
+  ctx.moveTo(ox - 16, oy - 96 + bob);
+  ctx.lineTo(ox, oy - 118 + bob);
+  ctx.lineTo(ox + 16, oy - 96 + bob);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  if (bp.plumes) {
+    ctx.strokeStyle = "#e63b2e";
+    ctx.lineWidth = 5;
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(ox + s * 10, oy - 110 + bob);
+      ctx.quadraticCurveTo(ox + s * 40, oy - 136 + bob, ox + s * (48 + frame * 3), oy - 98 + bob);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = "#10090c";
+    ctx.lineWidth = 3;
+  } else if (bp.horns) {
+    ctx.fillStyle = bp.trim;
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(ox + s * 12, oy - 98 + bob);
+      ctx.lineTo(ox + s * 28, oy - 122 + bob);
+      ctx.lineTo(ox + s * 18, oy - 94 + bob);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  ctx.fillStyle = bp.eye;
+  ctx.fillRect(ox - 8, oy - 94 + bob, 6, 3.5);
+  ctx.fillRect(ox + 3, oy - 94 + bob, 6, 3.5);
+  drawCurvedBlade(ctx, ox + 25, oy - 50 + bob, frame ? -0.9 : -1.2, 46, 12, bp.trim, "#fff6d6", bp.trim);
+  return bakeWithFlash(c);
+}
+
+let atlasCache = null;
 
 export function getSpriteAtlas() {
-  if (cachedAtlas) return cachedAtlas;
-
-  const hero = {
-    idle: [bakeXiahouDun("idle0"), bakeXiahouDun("idle1")],
-    run: [
-      bakeXiahouDun("run0"),
-      bakeXiahouDun("run1"),
-      bakeXiahouDun("run2"),
-      bakeXiahouDun("run3"),
-    ],
-    windup: [bakeXiahouDun("windup")],
-    slash: [bakeXiahouDun("slash0"), bakeXiahouDun("slash1")],
-    spin: [bakeXiahouDun("spin")],
-    slam: [bakeXiahouDun("slam")],
-    dash: [bakeXiahouDun("dash")],
-  };
-
-  const types = [
-    "footman",
-    "archer",
-    "ghoul",
-    "shield",
-    "bomber",
-    "warlock",
-    "reaper",
-    "huaxiong",
-    "xurong",
-    "yanliang",
-    "zhangjiao",
-    "zhouyu",
-    "lubu",
+  if (atlasCache) return atlasCache;
+  const heroes = {};
+  for (const id of ["xiahoudun", "zhaoyun", "guanyu", "zhugeliang"]) {
+    heroes[id] = {
+      idle: [drawHero(id, "idle0"), drawHero(id, "idle1")],
+      run: [drawHero(id, "run0"), drawHero(id, "run1"), drawHero(id, "run2"), drawHero(id, "run3")],
+      slash: [drawHero(id, "slash")],
+      dash: [drawHero(id, "dash")],
+    };
+  }
+  const entities = {};
+  const list = [
+    "footman", "archer", "shield", "cavalry", "bomber", "elite_shield", "elite_warlock",
+    "barrel", "chest", "ally_spirit", "ally_archer", "ally_wolf",
+    "zhangjiao", "lubu", "zhouyu", "zhangliao", "zhugeliang_boss", "xieshen", "dongzhuo", "caocao", "huaxiong",
   ];
-  const enemies = {};
-  for (const t of types) {
-    enemies[t] = [bakeEnemy(t, 0), bakeEnemy(t, 1)];
+  for (const t of list) {
+    entities[t] = [bakeEntity(t, 0), bakeEntity(t, 1)];
   }
-
-  cachedAtlas = { hero, enemies };
-  return cachedAtlas;
-}
-
-/** Export crisp zoomed headshot DataURL for Stage Select & HUD portraits. */
-export function getPortraitDataUrl(type) {
-  if (portraitCache.has(type)) return portraitCache.get(type);
-  const atlas = getSpriteAtlas();
-  const src = type === "hero" ? atlas.hero.idle[0].normal : atlas.enemies[type]?.[0]?.normal;
-  if (!src) return "";
-  const out = makeCanvas(64, 64);
-  const ctx = out.getContext("2d");
-  ctx.imageSmoothingEnabled = false;
-  if (type === "hero") {
-    ctx.drawImage(src, 10, 4, 28, 28, 0, 0, 64, 64);
-  } else {
-    ctx.drawImage(src, 8, 2, src.width - 16, Math.floor(src.height * 0.62), 0, 0, 64, 64);
-  }
-  const url = out.toDataURL();
-  portraitCache.set(type, url);
-  return url;
+  atlasCache = { heroes, entities };
+  return atlasCache;
 }

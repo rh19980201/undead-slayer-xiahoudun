@@ -1,10 +1,10 @@
-// Mobile-friendly PixelFX Lab embedded inside the 工坊 tab — 70 pure effects + choreographed combo showcase!
+// Compact landscape PixelFX Lab embedded inside the 百技图鉴 modal — 70 verified pure effects!
 import { FxManager } from "../vfx/fxManager.js";
 import { FX_CATALOG, FX_CATEGORIES, FX_IDS, PALETTES } from "../vfx/catalog.js";
 import { getSpriteAtlas } from "../render/sprites.js";
 
-const LAB_W = 320;
-const LAB_H = 200;
+const LAB_W = 280;
+const LAB_H = 160;
 
 const PALETTE_LIST = [
   { key: "CRIMSON_BLADE", label: "赤血", colors: PALETTES.CRIMSON_BLADE, dot: "#f24829" },
@@ -26,28 +26,37 @@ export class VfxLab {
     this.selectedPal = "CRIMSON_BLADE";
     this.comboIdx = 0;
     this.atlas = getSpriteAtlas();
+    this.heroId = "xiahoudun";
   }
 
-  mount(container) {
+  setHero(heroId) {
+    this.heroId = heroId || "xiahoudun";
+  }
+
+  mount(container, heroId = "xiahoudun") {
     this.unmount();
+    this.heroId = heroId;
     this.el = document.createElement("div");
-    this.el.className = "lab-wrap";
+    this.el.className = "lab-landscape";
     this.el.innerHTML = `
-      <canvas class="lab-canvas" id="lab-canvas" width="${LAB_W}" height="${LAB_H}"></canvas>
-      <div class="lab-bar">
-        <button class="tk-btn tk-btn-cta tk-btn-sm" id="lab-combo">演示组合技</button>
-        <button class="tk-btn tk-btn-sm" id="lab-replay">重播</button>
-        <span id="lab-meta" style="font-size:10px;color:#bfb095;font-family:monospace;"></span>
+      <div class="lab-stage-col">
+        <canvas class="lab-canvas" id="lab-canvas" width="${LAB_W}" height="${LAB_H}"></canvas>
+        <div class="lab-bar">
+          <button class="plaque-btn sm primary" id="lab-combo">组合技</button>
+          <button class="plaque-btn sm" id="lab-replay">重播</button>
+          <span class="lab-meta" id="lab-meta"></span>
+        </div>
+        <div class="lab-bar" id="lab-pals"></div>
       </div>
-      <div class="lab-bar" id="lab-pals"></div>
-      <div class="lab-cats" id="lab-cats"></div>
-      <div class="lab-list" id="lab-list"></div>
+      <div class="lab-side-col">
+        <div class="lab-cats" id="lab-cats"></div>
+        <div class="lab-list" id="lab-list"></div>
+      </div>
     `;
     container.appendChild(this.el);
 
     this.canvas = this.el.querySelector("#lab-canvas");
     this.ctx = this.canvas.getContext("2d");
-    this.ctx.imageSmoothingEnabled = false;
     this.fx = new FxManager(LAB_W, LAB_H);
 
     this.canvas.addEventListener("pointerdown", (ev) => {
@@ -57,13 +66,13 @@ export class VfxLab {
         ((ev.clientY - rect.top) / rect.height) * LAB_H
       );
     });
-    this.el.querySelector("#lab-replay").addEventListener("click", () => this.trigger(LAB_W / 2, LAB_H * 0.68));
+    this.el.querySelector("#lab-replay").addEventListener("click", () => this.trigger(LAB_W / 2, LAB_H * 0.72));
     this.el.querySelector("#lab-combo").addEventListener("click", () => this.playCombo());
 
     this.renderPalettes();
     this.renderCats();
     this.renderList();
-    this.trigger(LAB_W / 2, LAB_H * 0.68);
+    this.trigger(LAB_W / 2, LAB_H * 0.72);
 
     this.lastTime = performance.now();
     const loop = (now) => {
@@ -91,15 +100,12 @@ export class VfxLab {
     wrap.innerHTML = "";
     for (const p of PALETTE_LIST) {
       const b = document.createElement("button");
-      b.className = `diff-pill ${this.selectedPal === p.key ? "active" : ""}`;
-      b.style.display = "inline-flex";
-      b.style.alignItems = "center";
-      b.style.gap = "4px";
-      b.innerHTML = `<span style="width:8px;height:8px;border-radius:50%;background:${p.dot}"></span>${p.label}`;
+      b.className = `tab-blade sm ${this.selectedPal === p.key ? "active" : ""}`;
+      b.innerHTML = `<span class="pal-dot" style="background:${p.dot}"></span>${p.label}`;
       b.addEventListener("click", () => {
         this.selectedPal = p.key;
         this.renderPalettes();
-        this.trigger(LAB_W / 2, LAB_H * 0.68);
+        this.trigger(LAB_W / 2, LAB_H * 0.72);
       });
       wrap.appendChild(b);
     }
@@ -111,8 +117,7 @@ export class VfxLab {
     wrap.innerHTML = "";
     for (const c of cats) {
       const b = document.createElement("button");
-      b.className = `diff-pill ${this.selectedCat === c ? "active" : ""}`;
-      b.style.whiteSpace = "nowrap";
+      b.className = `tab-blade sm ${this.selectedCat === c ? "active" : ""}`;
       b.textContent = c;
       b.addEventListener("click", () => {
         this.selectedCat = c;
@@ -131,11 +136,11 @@ export class VfxLab {
       if (this.selectedCat !== "全部" && item.category !== this.selectedCat) continue;
       const b = document.createElement("button");
       b.className = `lab-item ${this.selectedId === id ? "active" : ""}`;
-      b.innerHTML = `<span>${item.label}</span><small>${id}</small>`;
+      b.innerHTML = `<span>${item.label}</span><small>${id.split("/")[1]}</small>`;
       b.addEventListener("click", () => {
         this.selectedId = id;
         this.renderList();
-        this.trigger(LAB_W / 2, LAB_H * 0.68);
+        this.trigger(LAB_W / 2, LAB_H * 0.72);
       });
       wrap.appendChild(b);
     }
@@ -145,50 +150,56 @@ export class VfxLab {
     this.fx.clearActive();
     const pal = PALETTE_LIST.find((p) => p.key === this.selectedPal)?.colors;
     this.fx.spawn(this.selectedId, { x: Math.round(x), y: Math.round(y), palette: pal });
-    this.el.querySelector("#lab-meta").textContent = `${this.selectedId}`;
+    this.el.querySelector("#lab-meta").textContent = FX_CATALOG[this.selectedId]?.label ?? this.selectedId;
   }
 
   playCombo() {
     this.fx.clearActive();
     const cx = LAB_W / 2;
-    const cy = LAB_H * 0.68;
+    const cy = LAB_H * 0.72;
     const mode = this.comboIdx++ % 3;
     if (mode === 0) {
       this.fx.spawn("fire/fire-ring", { x: cx, y: cy, palette: PALETTES.CRIMSON_BLADE });
       this.fx.spawn("melee/spin-slash", { x: cx, y: cy, palette: PALETTES.ABYSS_GOLD });
-      this.fx.spawn("fire/fire-tornado", { x: cx + 30, y: cy, palette: PALETTES.CRIMSON_BLADE, maxLife: 2.2 });
-      this.el.querySelector("#lab-meta").textContent = "组合技：焚天火龙卷";
+      this.fx.spawn("fire/fire-tornado", { x: cx + 28, y: cy, palette: PALETTES.CRIMSON_BLADE, maxLife: 2.2 });
+      this.el.querySelector("#lab-meta").textContent = "焚天火龙卷";
     } else if (mode === 1) {
       this.fx.spawn("ice/frost-nova", { x: cx, y: cy, palette: PALETTES.FROST_STEEL });
       this.fx.spawn("lightning/thunderclap", { x: cx, y: cy, palette: PALETTES.THUNDER_GOLD });
-      this.fx.spawn("lightning/lightning-strike", { x: cx - 36, y: cy, palette: PALETTES.THUNDER_GOLD });
-      this.el.querySelector("#lab-meta").textContent = "组合技：极冰九霄雷";
+      this.fx.spawn("lightning/lightning-strike", { x: cx - 32, y: cy, palette: PALETTES.THUNDER_GOLD });
+      this.el.querySelector("#lab-meta").textContent = "极冰九霄雷";
     } else {
       this.fx.spawn("arcane/magic-circle-cast", { x: cx, y: cy, palette: PALETTES.ABYSS_GOLD });
       this.fx.spawn("holy/holy-pillar", { x: cx, y: cy, palette: PALETTES.CRIMSON_BLADE });
       this.fx.spawn("explosions/big-explosion", { x: cx, y: cy, palette: PALETTES.ABYSS_GOLD });
-      this.el.querySelector("#lab-meta").textContent = "组合技：无双灭世";
+      this.el.querySelector("#lab-meta").textContent = "无双灭世";
     }
   }
 
   tick(dt) {
     this.fx.update(dt, 0, 0);
     const ctx = this.ctx;
-    ctx.fillStyle = "#2b2833";
+    ctx.fillStyle = "#1c1718";
     ctx.fillRect(0, 0, LAB_W, LAB_H);
-    const fy = Math.floor(LAB_H * 0.68);
-    ctx.fillStyle = "#3a3645";
+    const fy = Math.floor(LAB_H * 0.72);
+    ctx.fillStyle = "#2d2524";
     ctx.fillRect(0, fy - 24, LAB_W, LAB_H - (fy - 24));
-    ctx.strokeStyle = "rgba(240,194,101,0.28)";
+    ctx.strokeStyle = "rgba(232,188,92,0.28)";
     ctx.beginPath();
     ctx.moveTo(0, fy);
     ctx.lineTo(LAB_W, fy);
     ctx.stroke();
 
     this.fx.renderLayers(0, 0);
+    ctx.imageSmoothingEnabled = false;
     this.fx.compositeBack(ctx, 0.9);
-    const spr = this.atlas.hero.idle[0];
-    ctx.drawImage(spr.normal, Math.floor(LAB_W / 2 - spr.w / 2), fy - spr.h + 5);
+    ctx.imageSmoothingEnabled = true;
+
+    const pack = this.atlas.heroes[this.heroId] ?? this.atlas.heroes.xiahoudun;
+    const spr = pack.idle[0];
+    ctx.drawImage(spr.normal, Math.floor(LAB_W / 2 - spr.w * 0.25), fy - 48, spr.w * 0.5, spr.h * 0.5);
+
+    ctx.imageSmoothingEnabled = false;
     this.fx.compositeFront(ctx, 1.0);
   }
 }

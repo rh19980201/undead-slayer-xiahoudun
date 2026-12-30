@@ -1,2311 +1,2131 @@
-import { FxManager, PORTRAIT_W, PORTRAIT_H, LANDSCAPE_W, LANDSCAPE_H } from "../vfx/fxManager.js";
-import { PALETTES } from "../vfx/catalog.js";
-import { getSpriteAtlas } from "../render/sprites.js";
+// 《幽冥三国》V4.0 Mandatory-Landscape HD-2D Action Roguelite Engine
+// Inspired by Undead Slayer: Xiahou Dun (auto-target combo, dash rush, 0ms dodge cancel,
+// Perfect Dodge bullet-time, 8s 无双觉醒 Super Mode) + Vampire Survivors (40 skills, 8 evos, 4 combos).
+// Spatial-Hash optimized for 70-110 simultaneous enemies + 70 verified patch-gg/pixelfx VFX.
+
 import { ArenaRenderer, ARENA_W, ARENA_H, ARENA_WALL } from "../render/arena.js";
+import { getSpriteAtlas } from "../render/sprites.js";
+import { FxManager } from "../vfx/fxManager.js";
+import { PALETTES } from "../vfx/catalog.js";
 import { SoundEngine } from "../audio/sfx.js";
-import { EventBus } from "./eventBus.js";
-import { BLESSING_MAP, getActiveSynergies, rollBlessingChoices } from "../data/blessings.js";
-import { ENEMY_DEFS, STAGES, ENDLESS_STAGE } from "../data/stages.js";
-import { SKILL_MAP, castMusouUltimate } from "../data/skills.js";
-import { loadMeta, saveMeta, CAMP_UPGRADES, getUpgradeCost } from "../data/meta.js";
+import { HERO_MAP } from "../data/heroes.js";
+import { MAPS, CHALLENGE_MODES, MODE_MAP, ENEMY_DEFS, RANDOM_EVENTS } from "../data/maps.js";
+import { ACTIVE_MAP, PASSIVE_MAP, EVO_MAP, rollLevelUpChoices, getActiveCombos } from "../data/skillsV4.js";
+import { rollEquipmentDrop } from "../data/equipment.js";
+import { getHeroFinalStats, writeSave, ACHIEVEMENTS } from "../data/save.js";
 
-const MAX_CONCURRENT_ATTACKERS = 3;
-const INPUT_BUFFER_TIME = 0.18;
-const DASH_CHARGES_MAX = 2;
-const DASH_RECHARGE = 1.65;
+const VIEW_H = 270;
+const WALL_PAD = ARENA_WALL + 14;
+const MAX_DT = 0.05;
 
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-const dist = (ax, ay, bx, by) => Math.hypot(bx - ax, by - ay);
-
-export class GameEngine {
-  constructor(canvas, callbacks = {}) {
-    this.canvas = canvas;
-    this.ctx = canvas.getContext("2d");
-    this.cb = callbacks;
-
-    this.meta = loadMeta();
-    this.orientation = this.meta.orientation === "landscape" ? "landscape" : "portrait";
-    this.viewW = this.orientation === "portrait" ? PORTRAIT_W : LANDSCAPE_W;
-    this.viewH = this.orientation === "portrait" ? PORTRAIT_H : LANDSCAPE_H;
-    this.canvas.width = this.viewW;
-    this.canvas.height = this.viewH;
-    this.ctx.imageSmoothingEnabled = false;
-
-    this.atlas = getSpriteAtlas();
-    this.arena = new ArenaRenderer();
-    this.fx = new FxManager(this.viewW, this.viewH);
-    this.sfx = new SoundEngine();
-    this.bus = new EventBus();
-
-    this.state = "lobby"; // lobby | playing | levelup | paused | victory | gameover
-    this.currentStage = STAGES[this.meta.selectedStage ?? 0] ?? STAGES[0];
-    this.previewThemeKey = this.currentStage.theme;
-    this.difficulty = this.meta.difficulty || "normal";
-    this.isEndless = false;
-    this.autoAttack = Boolean(this.meta.autoAttack);
-
-    this.rafId = null;
-    this.lastTime = 0;
-    this.worldTime = 0;
-    this.hitstopTimer = 0;
-    this.slowMoTimer = 0;
-    this.flashTimer = 0;
-    this.hudTimer = 0;
-
-    // Camera with punch zoom
-    this.camX = ARENA_W / 2 - this.viewW / 2;
-    this.camY = ARENA_H / 2 - this.viewH / 2;
-    this.camZoom = 1;
-    this.camZoomTarget = 1;
-    this.shakeAmp = 0;
-    this.shakeTime = 0;
-
-    // Entities & pools
-    this.player = null;
-    this.enemies = [];
-    this.projectiles = [];
-    this.enemyProjectiles = [];
-    this.hazards = [];
-    this.drops = [];
-    this.texts = [];
-    this.telegraphs = [];
-    this.afterimages = [];
-    this.delayedTasks = [];
-    this.lightningArcs = [];
-    this.capeNodes = [];
-
-    // Run metrics
-    this.waveIdx = 0;
-    this.waveKills = 0;
-    this.endlessLoop = 0;
-    this.spawnTimer = 0;
-    this.bossSpawned = false;
-    this.bossRef = null;
-    this.totalRunKills = 0;
-    this.runJade = 0;
-    this.runGold = 0;
-    this.comboCount = 0;
-    this.maxCombo = 0;
-    this.comboTimer = 0;
-    this.critCount = 0;
-    this.ownedBlessings = {};
-    this.activeSynergies = [];
-    this.schoolCounts = { fire: 0, ice: 0, lightning: 0, shadow: 0 };
-    this.lastCollectFxTime = -10;
-    this.orbitHitTimers = new Map();
-    this.orbitAngle = 0;
-    this.nextEnemyId = 1;
-
-    // Controls: keyboard + floating virtual joystick + touch swipe
-    this.keys = new Set();
-    this.joyPointerId = null;
-    this.joyOrigin = null; // screen coords inside canvas
-    this.joyKnob = null;
-    this.joyVecX = 0;
-    this.joyVecY = 0;
-    this.joyStartTime = 0;
-    this.attackHeld = false;
-    this.attackHoldTime = 0;
-    this.bufferedAction = null;
-    this.bufferTimer = 0;
-
-    this.setupAmbientFlames();
-    this.resetPlayer();
-    this.initCape();
-    this.bindInputs();
+class SpatialHash {
+  constructor(cell = 48) {
+    this.cell = cell;
+    this.buckets = new Map();
   }
-
-  setOrientation(mode) {
-    this.orientation = mode === "landscape" ? "landscape" : "portrait";
-    this.meta.orientation = this.orientation;
-    saveMeta(this.meta);
-
-    this.viewW = this.orientation === "portrait" ? PORTRAIT_W : LANDSCAPE_W;
-    this.viewH = this.orientation === "portrait" ? PORTRAIT_H : LANDSCAPE_H;
-    this.canvas.width = this.viewW;
-    this.canvas.height = this.viewH;
-    this.ctx.imageSmoothingEnabled = false;
-    this.fx.resize(this.viewW, this.viewH);
-
-    this.camX = clamp(this.player.x - this.viewW / 2, 0, ARENA_W - this.viewW);
-    this.camY = clamp(this.player.y - this.viewH / 2, 0, ARENA_H - this.viewH);
-    this.cb.onOrientationChange?.(this.orientation);
+  clear() {
+    this.buckets.clear();
   }
-
-  previewTheme(themeKey) {
-    this.previewThemeKey = themeKey;
+  _key(cx, cy) {
+    return (cx + 1000) * 4096 + (cy + 1000);
   }
-
-  setupAmbientFlames() {
-    this.fx.clearAmbient();
-    for (const s of this.arena.brazierSpots) {
-      this.fx.addAmbient("fire/brazier", {
-        x: s.x,
-        y: s.y - 2,
-        palette: PALETTES.CRIMSON_BLADE,
-      });
+  insert(e) {
+    const cx = Math.floor(e.x / this.cell);
+    const cy = Math.floor(e.y / this.cell);
+    const k = this._key(cx, cy);
+    let b = this.buckets.get(k);
+    if (!b) {
+      b = [];
+      this.buckets.set(k, b);
     }
-    for (const s of this.arena.spiritSpots) {
-      this.fx.addAmbient("fire/spirit-flame", {
-        x: s.x,
-        y: s.y,
-        palette: PALETTES.SOUL_JADE,
-      });
-    }
+    b.push(e);
   }
-
-  initCape() {
-    this.capeNodes = [];
-    for (let i = 0; i < 5; i++) {
-      this.capeNodes.push({ x: this.player.x - i * 4, y: this.player.y - 22 + i * 2 });
-    }
-  }
-
-  computeStats() {
-    const up = this.meta.upgrades;
-    const stats = {
-      maxHp: 165 + (up.hp ?? 0) * 28,
-      atk: 30 * (1 + (up.atk ?? 0) * 0.14),
-      atkMult: 1,
-      atkSpeed: 1 + (up.spd ?? 0) * 0.06,
-      moveSpeed: 122 * (1 + (up.spd ?? 0) * 0.06),
-      moveSpeedMult: 1,
-      critChance: 0.18 + (up.crit ?? 0) * 0.04,
-      critMult: 1.9,
-      rageMult: 1 + (up.rage ?? 0) * 0.18,
-      jadeMult: 1 + (up.greed ?? 0) * 0.15,
-      pickupRange: 64 + (up.greed ?? 0) * 16,
-      burnDps: 0,
-      chillBonusDmg: 0,
-      orbitLevel: 0,
-    };
-    for (const [id, lv] of Object.entries(this.ownedBlessings)) {
-      const def = BLESSING_MAP[id];
-      if (def?.applyStats && lv > 0) def.applyStats(stats, lv);
-    }
-    stats.atk = Math.round(stats.atk * stats.atkMult);
-    stats.moveSpeed *= stats.moveSpeedMult;
-    stats.critChance = Math.min(0.85, stats.critChance);
-    return stats;
-  }
-
-  resetPlayer() {
-    const stats = this.computeStats();
-    const skillIds = this.meta.equippedSkills;
-    const maxCd = skillIds.map((id) => SKILL_MAP[id]?.cd ?? 6);
-    this.player = {
-      x: ARENA_W / 2,
-      y: ARENA_H / 2 + 12,
-      facing: 1,
-      aimAngle: 0,
-      radius: 10,
-      hp: stats.maxHp,
-      hpTrail: stats.maxHp,
-      maxHp: stats.maxHp,
-      xp: 0,
-      xpNext: 48,
-      level: 1,
-      rage: 35, // start with slight rage so Ultimate charges quickly in mobile sessions
-      guaranteedCrit: false,
-      fsm: "idle", // idle | move | attack | heavy | dash | dashStrike | skill | dead
-      fsmTimer: 0,
-      fsmDur: 0,
-      comboStep: 0, // 1..4
-      comboResetTimer: 0,
-      hitPhase: 0, // tracks double-hit on step 2
-      attackAngle: 0,
-      invulnTimer: 0,
-      hitFlash: 0,
-      dashCharges: DASH_CHARGES_MAX,
-      dashRecharge: 0,
-      dashDirX: 1,
-      dashDirY: 0,
-      dashStrikeWindow: 0,
-      chargeTime: 0,
-      isCharging: false,
-      animTime: 0,
-      skillIds: [...skillIds],
-      skillCd: [0, 0, 0],
-      skillMaxCd: maxCd,
-      stats,
-    };
-  }
-
-  rebuildEventBus() {
-    this.bus.clear();
-    const api = this.makeCombatApi();
-    for (const [id, lv] of Object.entries(this.ownedBlessings)) {
-      const def = BLESSING_MAP[id];
-      if (def?.register && lv > 0) def.register(this.bus, api, lv);
-    }
-    const syn = getActiveSynergies(this.ownedBlessings);
-    this.schoolCounts = syn.counts;
-    this.activeSynergies = syn.active;
-
-    if (this.player) {
-      const prevMax = this.player.maxHp;
-      const newStats = this.computeStats();
-      this.player.stats = newStats;
-      this.player.maxHp = newStats.maxHp;
-      if (newStats.maxHp > prevMax) {
-        this.player.hp = Math.min(newStats.maxHp, this.player.hp + (newStats.maxHp - prevMax));
-      } else {
-        this.player.hp = Math.min(newStats.maxHp, this.player.hp);
+  query(x, y, r, out = []) {
+    out.length = 0;
+    const minX = Math.floor((x - r) / this.cell);
+    const maxX = Math.floor((x + r) / this.cell);
+    const minY = Math.floor((y - r) / this.cell);
+    const maxY = Math.floor((y + r) / this.cell);
+    for (let cx = minX; cx <= maxX; cx++) {
+      for (let cy = minY; cy <= maxY; cy++) {
+        const b = this.buckets.get(this._key(cx, cy));
+        if (!b) continue;
+        for (let i = 0; i < b.length; i++) out.push(b[i]);
       }
     }
+    return out;
+  }
+}
+
+function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function distSq(ax, ay, bx, by) {
+  const dx = ax - bx;
+  const dy = ay - by;
+  return dx * dx + dy * dy;
+}
+
+export class GameEngine {
+  constructor(canvas, save, callbacks = {}) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext("2d", { alpha: true });
+    this.save = save;
+    this.cb = callbacks;
+
+    this.arenaW = ARENA_W;
+    this.arenaH = ARENA_H;
+    this.arena = new ArenaRenderer();
+    this.atlas = getSpriteAtlas();
+    this.sfx = new SoundEngine();
+    this.sfx.muted = Boolean(save.muted);
+
+    this.viewW = 480;
+    this.viewH = VIEW_H;
+    this.fx = new FxManager(this.viewW, this.viewH);
+    this.grid = new SpatialHash(48);
+    this._queryBuf = [];
+
+    this.state = "city"; // city | playing | paused | levelup | settled
+    this.previewHeroId = save.selectedHero || "xiahoudun";
+    this.heroDef = HERO_MAP[this.previewHeroId] ?? HERO_MAP.xiahoudun;
+    this.map = MAPS[save.selectedMap ?? 0] ?? MAPS[0];
+    this.mode = MODE_MAP[save.selectedMode ?? "normal"] ?? CHALLENGE_MODES[0];
+
+    this.rafId = null;
+    this.lastTs = 0;
+    this.elapsed = 0;
+    this.cityTime = 0;
+    this.hudTick = 0;
+
+    // Camera juice
+    this.camX = ARENA_W / 2;
+    this.camY = ARENA_H / 2;
+    this.zoom = 1;
+    this.zoomTarget = 1;
+    this.zoomTimer = 0;
+    this.shakeAmp = 0;
+    this.shakeTimer = 0;
+    this.hitStopTimer = 0;
+    this.slowMoTimer = 0;
+
+    // Input
+    this.keys = new Set();
+    this.joyX = 0;
+    this.joyY = 0;
+
+    // City embers
+    this.embers = Array.from({ length: 42 }, () => this._makeEmber(true));
+
+    // Combat state
+    this.resetCombatState();
+    this.bindEvents();
+    this.resize();
   }
 
-  makeCombatApi() {
+  _makeEmber(randomY = false) {
     return {
-      fx: (id, opts) => this.fx.spawn(id, opts),
-      sfx: (name) => this.sfx.play(name),
-      shake: (amp, dur) => this.addShake(amp, dur),
-      heal: (amount) => {
-        if (!this.player || this.player.fsm === "dead") return;
-        const gained = Math.min(this.player.maxHp - this.player.hp, Math.round(amount));
-        if (gained <= 0) return;
-        this.player.hp += gained;
-        this.spawnText(this.player.x, this.player.y - 38, `+${gained}`, "#7ef7de", 1.1);
-      },
-      delayed: (delay, fn) => this.delayedTasks.push({ t: delay, fn }),
-      applyStatus: (enemy, status, dur) => {
-        if (!enemy || enemy.dead) return;
-        if (status === "burn") enemy.burnTimer = Math.max(enemy.burnTimer, dur);
-        if (status === "chill") enemy.chillTimer = Math.max(enemy.chillTimer, dur);
-        if (status === "root") enemy.rootTimer = Math.max(enemy.rootTimer, dur);
-      },
-      aoeDamage: (x, y, radius, dmg, opts = {}) => this.applyAoeDamage(x, y, radius, dmg, opts),
-      spawnProjectile: (proj) => {
-        this.projectiles.push({ ...proj, hitIds: new Set(), age: 0 });
-        if (proj.fxId) {
-          this.fx.spawn(proj.fxId, {
-            x: proj.x,
-            y: proj.y - 12,
-            angle: proj.angle,
-            maxLife: proj.life ?? 1.2,
-            follow: () => (proj._dead ? null : { x: proj.x, y: proj.y - 12 }),
-          });
-        }
-      },
-      chainLightning: (startEnemy, maxJumps, dmg, sx, sy) => {
-        this.triggerChainLightning(startEnemy, maxJumps, dmg, sx, sy);
-      },
-      spawnBlackHole: (x, y, dur, dps) => {
-        this.spawnHazard({
-          kind: "blackhole",
-          fxId: "shadow/black-hole",
-          palette: PALETTES.DEMON_VOID,
-          x,
-          y,
-          vx: 0,
-          vy: 0,
-          radius: 125,
-          pull: 98,
-          dmg: dps * 0.4,
-          life: dur,
-        });
-      },
+      x: Math.random() * this.viewW,
+      y: randomY ? Math.random() * this.viewH : this.viewH + 10,
+      vx: -8 + Math.random() * 18,
+      vy: -14 - Math.random() * 28,
+      r: 0.9 + Math.random() * 1.9,
+      alpha: 0.25 + Math.random() * 0.65,
+      gold: Math.random() < 0.72,
+      phase: Math.random() * Math.PI * 2,
     };
+  }
+
+  resetCombatState() {
+    this.time = 0;
+    this.kills = 0;
+    this.eliteKills = 0;
+    this.bossKills = 0;
+    this.runGold = 0;
+    this.runSoul = 0;
+    this.runIron = 0;
+    this.runHeroSoul = 0;
+    this.runJade = 0;
+    this.droppedGear = [];
+    this.skillDmgLog = {};
+
+    this.level = 1;
+    this.xp = 0;
+    this.xpNext = 42;
+    this.pendingLevels = 0;
+    this.rage = 25; // Start partially charged so player sees glowing progress
+    this.combo = 0;
+    this.comboTimer = 0;
+    this.superTimer = 0;
+    this.perfectCritTimer = 0;
+    this.killHealCounter = 0;
+    this.baguaBuffTimer = 0;
+    this.trialTimer = 0;
+
+    this.enemies = [];
+    this.enemyProjs = [];
+    this.playerProjs = [];
+    this.hazards = [];
+    this.telegraphs = [];
+    this.pickups = [];
+    this.allies = [];
+    this.texts = [];
+    this.delayedTasks = [];
+    this.baguaShrines = [];
+    this.rifts = [];
+    this.orbitAngle = 0;
+    this.orbitHitMap = new Map();
+
+    this.ownedActive = {};
+    this.ownedPassive = {};
+    this.activeCooldowns = {};
+    this.evolvedSet = new Set();
+    this.activeCombos = [];
+    this.levelChoices = [];
+
+    this.heroCd = [0, 0, 0];
+    this.dodgeCd = 0;
+    this.attackTimer = 0;
+    this.attackStep = 0;
+    this.spawnTimer = 0.25;
+    this.eliteTimer = 28;
+    this.eventTimer = 34;
+    this.terrainTimer = 4.5;
+    this.barrelTimer = 8;
+    this.bossSpawned = false;
+    this.bossDefeated = false;
+    this.activeBoss = null;
+
+    this.heroDef = HERO_MAP[this.save.selectedHero] ?? HERO_MAP.xiahoudun;
+    const baseStats = getHeroFinalStats(this.save, this.heroDef.id);
+
+    this.player = {
+      x: ARENA_W / 2,
+      y: ARENA_H / 2,
+      vx: 0,
+      vy: 0,
+      facing: 1,
+      aimAngle: 0,
+      radius: 11,
+      hp: baseStats.maxHp,
+      maxHp: baseStats.maxHp,
+      shield: 0,
+      invulnTimer: 0,
+      hitFlash: 0,
+      animTime: 0,
+      pose: "idle",
+      poseTimer: 0,
+      dashVx: 0,
+      dashVy: 0,
+      dashTimer: 0,
+      baseStats,
+      stats: this.computeBattleStats(baseStats),
+    };
+  }
+
+  computeBattleStats(baseStats = this.player?.baseStats) {
+    const b = baseStats ?? getHeroFinalStats(this.save, this.heroDef.id);
+    const s = {
+      atk: b.atk,
+      atkMult: 1.0,
+      maxHp: b.maxHp,
+      hpPct: 0,
+      def: b.def,
+      crit: b.crit,
+      critDmg: b.critDmg,
+      moveSpeed: b.moveSpeed,
+      moveSpeedMult: 1.0,
+      atkRate: b.atkRate,
+      cdr: b.cdr,
+      skillDmg: b.skillDmg,
+      skillDmgMult: b.skillDmg,
+      lifesteal: b.lifesteal,
+      thorns: b.thorns,
+      goldMult: b.goldMult,
+      xpMult: b.xpMult,
+      fireDragonProc: b.fireDragonProc,
+      burnDps: 0,
+      poisonDps: 0,
+      chillBonusDmg: 0,
+      eliteBonus: 0,
+      pickupRange: 74,
+      orbitBlades: 0,
+    };
+
+    for (const [id, lv] of Object.entries(this.ownedPassive)) {
+      const def = PASSIVE_MAP[id];
+      if (def?.apply) def.apply(s, lv);
+    }
+    for (const [id, lv] of Object.entries(this.ownedActive)) {
+      const def = ACTIVE_MAP[id];
+      if (def?.applyPassive) def.applyPassive(s, lv);
+    }
+
+    s.atk = Math.round(b.atk * s.atkMult);
+    s.maxHp = Math.round(b.maxHp * (1 + s.hpPct));
+    s.moveSpeed = b.moveSpeed * s.moveSpeedMult;
+    s.crit = clamp(s.crit, 0, 0.95);
+    s.cdr = clamp(s.cdr, 0, 0.65);
+    s.skillDmgMult = s.skillDmg;
+    return s;
+  }
+
+  refreshBattleStats() {
+    if (!this.player) return;
+    const oldMax = this.player.maxHp;
+    this.player.stats = this.computeBattleStats(this.player.baseStats);
+    this.player.maxHp = this.player.stats.maxHp;
+    if (this.player.maxHp > oldMax) {
+      this.player.hp += this.player.maxHp - oldMax;
+    }
+    this.player.hp = Math.min(this.player.hp, this.player.maxHp);
+    this.activeCombos = getActiveCombos(this.ownedActive, this.ownedPassive);
+  }
+
+  syncSave(newSave) {
+    this.save = newSave;
+    this.sfx.muted = Boolean(newSave.muted);
+    this.previewHeroId = newSave.selectedHero || "xiahoudun";
+    if (this.state === "city") {
+      this.heroDef = HERO_MAP[this.previewHeroId] ?? HERO_MAP.xiahoudun;
+    }
+  }
+
+  setPreviewHero(heroId) {
+    if (HERO_MAP[heroId]) {
+      this.previewHeroId = heroId;
+      this.heroDef = HERO_MAP[heroId];
+    }
+  }
+
+  bindEvents() {
+    this._onResize = () => this.resize();
+    this._onKeyDown = (e) => {
+      const code = e.code;
+      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(code)) {
+        e.preventDefault();
+      }
+      this.keys.add(code);
+      if (this.state !== "playing") {
+        if (code === "Escape" && this.state === "paused") this.togglePause();
+        if (this.state === "levelup") {
+          if (code === "Digit1") this.chooseLevelUp(0);
+          else if (code === "Digit2") this.chooseLevelUp(1);
+          else if (code === "Digit3") this.chooseLevelUp(2);
+        }
+        return;
+      }
+      if (code === "Digit1" || code === "KeyJ") this.triggerSkill(0);
+      else if (code === "Digit2" || code === "KeyK") this.triggerSkill(1);
+      else if (code === "Digit3" || code === "KeyL") this.triggerSkill(2);
+      else if (code === "Digit4" || code === "KeyQ" || code === "KeyR" || code === "KeyU") this.triggerUlt();
+      else if (code === "Space" || code === "ShiftLeft" || code === "ShiftRight") this.triggerDodge();
+      else if (code === "KeyF") this.triggerAttack();
+      else if (code === "Escape" || code === "KeyP") this.togglePause();
+    };
+    this._onKeyUp = (e) => this.keys.delete(e.code);
+
+    window.addEventListener("resize", this._onResize);
+    window.addEventListener("keydown", this._onKeyDown);
+    window.addEventListener("keyup", this._onKeyUp);
+  }
+
+  destroy() {
+    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    window.removeEventListener("resize", this._onResize);
+    window.removeEventListener("keydown", this._onKeyDown);
+    window.removeEventListener("keyup", this._onKeyUp);
+  }
+
+  resize() {
+    const parent = this.canvas.parentElement;
+    const rect = parent ? parent.getBoundingClientRect() : { width: window.innerWidth, height: window.innerHeight };
+    const ratio = rect.height > 0 ? rect.width / rect.height : 16 / 9;
+    const newW = clamp(Math.round(VIEW_H * ratio), 480, 580);
+    this.viewW = newW;
+    this.viewH = VIEW_H;
+    this.canvas.width = this.viewW * 2;
+    this.canvas.height = this.viewH * 2;
+    this.ctx.setTransform(2, 0, 0, 2, 0, 0);
+    this.fx.resize(this.viewW, this.viewH);
   }
 
   start() {
-    if (this.rafId !== null) return;
-    this.lastTime = performance.now();
-    const tick = (now) => {
-      const rawDt = Math.min(0.05, Math.max(0, (now - this.lastTime) / 1000));
-      this.lastTime = now;
-      this.update(rawDt);
+    this.lastTs = performance.now();
+    const tick = (ts) => {
+      const rawDt = Math.max(0, (ts - this.lastTs) / 1000);
+      this.lastTs = ts;
+      const dt = Math.min(MAX_DT, rawDt);
+      this.update(dt);
       this.render();
       this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
   }
 
-  stop() {
-    if (this.rafId !== null) {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
-  }
-
-  // ---------- Stage Launch & Progression ----------
-  startStage(stageId, diff = "normal") {
+  // ---------- Run Lifecycle ----------
+  startRun(mapId, modeId) {
     this.sfx.unlock();
-    this.isEndless = false;
-    this.difficulty = diff === "hell" ? "hell" : "normal";
-    this.currentStage = STAGES[clamp(stageId, 0, STAGES.length - 1)];
-    this.previewThemeKey = this.currentStage.theme;
-    this.meta.selectedStage = this.currentStage.id;
-    this.meta.difficulty = this.difficulty;
-    saveMeta(this.meta);
-    this.beginBattle();
-  }
+    const m = MAPS[mapId] ?? MAPS[this.save.selectedMap ?? 0] ?? MAPS[0];
+    const mode = MODE_MAP[modeId] ?? MODE_MAP[this.save.selectedMode ?? "normal"] ?? CHALLENGE_MODES[0];
+    this.map = m;
+    this.mode = mode;
+    this.save.selectedMap = m.id;
+    this.save.selectedMode = mode.id;
+    writeSave(this.save);
 
-  startEndless() {
-    this.sfx.unlock();
-    this.isEndless = true;
-    this.difficulty = "hell";
-    this.currentStage = ENDLESS_STAGE;
-    this.previewThemeKey = ENDLESS_STAGE.theme;
-    this.endlessLoop = 0;
-    this.beginBattle();
-  }
-
-  beginBattle() {
-    this.fx.clearActive();
+    this.resetCombatState();
     this.arena.clearDecals();
-    this.enemies = [];
-    this.projectiles = [];
-    this.enemyProjectiles = [];
-    this.hazards = [];
-    this.drops = [];
-    this.texts = [];
-    this.telegraphs = [];
-    this.afterimages = [];
-    this.delayedTasks = [];
-    this.lightningArcs = [];
-    this.orbitHitTimers.clear();
+    this.fx.clearActive();
+    this.fx.clearAmbient();
+    this.setupMapAmbient();
 
-    this.waveIdx = 0;
-    this.waveKills = 0;
-    this.spawnTimer = 0.35;
-    this.bossSpawned = false;
-    this.bossRef = null;
-    this.totalRunKills = 0;
-    this.runJade = 0;
-    this.runGold = 0;
-    this.comboCount = 0;
-    this.maxCombo = 0;
-    this.comboTimer = 0;
-    this.critCount = 0;
-    this.ownedBlessings = {};
-    this.activeSynergies = [];
-    this.schoolCounts = { fire: 0, ice: 0, lightning: 0, shadow: 0 };
-    this.hitstopTimer = 0;
-    this.slowMoTimer = 0;
-    this.flashTimer = 0;
-    this.camZoom = 1;
-    this.camZoomTarget = 1;
-    this.shakeAmp = 0;
-    this.shakeTime = 0;
+    // Grant hero's signature starter roguelite skill feel immediately!
+    const starterMap = { xiahoudun: "act_whirl", zhaoyun: "act_fly_sword", guanyu: "act_crescent", zhugeliang: "act_bolt" };
+    const starter = starterMap[this.heroDef.id] ?? "act_whirl";
+    this.ownedActive[starter] = 1;
+    this.activeCooldowns[starter] = 0.6;
+    if (!this.save.codex.skills.includes(starter)) this.save.codex.skills.push(starter);
+    this.refreshBattleStats();
 
-    this.resetPlayer();
-    this.initCape();
-    this.rebuildEventBus();
-    this.setState("playing");
+    this.camX = this.player.x;
+    this.camY = this.player.y;
+    this.state = "playing";
 
-    // Pre-spawn a welcoming front pack so combat starts instantly!
-    const wave0 = this.currentStage.waves[0];
-    for (let i = 0; i < 4; i++) {
-      const t = wave0.pool[i % wave0.pool.length];
-      this.spawnEnemyNearCenter(t, 120 + i * 18, (i * Math.PI) / 2);
+    // Initial wave
+    const startCount = mode.instantBoss ? 6 : mode.treasure ? 14 : 10;
+    for (let i = 0; i < startCount; i++) this.spawnEnemyFromPool();
+    if (mode.treasure) {
+      this.spawnSpecificEnemy("chest", ARENA_W / 2 + 120, ARENA_H / 2);
+      this.spawnSpecificEnemy("chest", ARENA_W / 2 - 120, ARENA_H / 2 - 30);
     }
-
-    const diffLabel = this.difficulty === "hell" ? " · 炼狱" : "";
-    this.cb.onBanner?.(`${this.currentStage.name}${diffLabel}`, this.currentStage.sub);
+    this.cb.onToast?.(`${m.chapter} · ${m.name}`, `${mode.name} — ${m.terrainHint}`);
+    this.cb.onPauseChange?.(false);
     this.emitHud();
   }
 
-  setState(next) {
-    this.state = next;
-    this.cb.onStateChange?.(next);
+  setupMapAmbient() {
+    for (const s of this.arena.brazierSpots) {
+      this.fx.addAmbient("fire/brazier", {
+        x: s.x,
+        y: s.y - 2,
+        palette: this.map.theme === "wuzhang" ? PALETTES.SOUL_JADE : this.map.theme === "changban" ? PALETTES.FROST_STEEL : PALETTES.CRIMSON_BLADE,
+      });
+    }
+    if (this.map.theme === "hulao") {
+      this.spawnBarrels(4);
+    } else if (this.map.theme === "wuzhang") {
+      this.baguaShrines = [
+        { x: ARENA_W / 2 - 170, y: ARENA_H / 2, r: 42, cd: 0 },
+        { x: ARENA_W / 2 + 170, y: ARENA_H / 2, r: 42, cd: 0 },
+      ];
+    } else if (this.map.theme === "mausoleum") {
+      this.rifts = [
+        { x: ARENA_W / 2 - 190, y: ARENA_H / 2 - 90, r: 58 },
+        { x: ARENA_W / 2 + 190, y: ARENA_H / 2 + 90, r: 58 },
+      ];
+    }
+  }
+
+  spawnBarrels(count) {
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const dist = 110 + Math.random() * 190;
+      const x = clamp(this.player.x + Math.cos(ang) * dist, WALL_PAD + 30, ARENA_W - WALL_PAD - 30);
+      const y = clamp(this.player.y + Math.sin(ang) * dist * 0.72, WALL_PAD + 30, ARENA_H - WALL_PAD - 30);
+      this.spawnSpecificEnemy("barrel", x, y);
+    }
   }
 
   togglePause() {
-    if (this.state === "playing") this.setState("paused");
-    else if (this.state === "paused") this.setState("playing");
+    if (this.state === "playing") {
+      this.state = "paused";
+      this.cb.onPauseChange?.(true);
+    } else if (this.state === "paused") {
+      this.state = "playing";
+      this.cb.onPauseChange?.(false);
+    }
   }
 
-  toggleAutoAttack() {
-    this.autoAttack = !this.autoAttack;
-    this.meta.autoAttack = this.autoAttack;
-    saveMeta(this.meta);
+  returnToCity() {
+    this.state = "city";
+    this.fx.clearActive();
+    this.fx.clearAmbient();
+    this.keys.clear();
+    this.joyX = 0;
+    this.joyY = 0;
+    this.cb.onPauseChange?.(false);
+    this.cb.onCityRefresh?.();
+  }
+
+  setJoystick(dx, dy) {
+    this.joyX = dx;
+    this.joyY = dy;
+  }
+
+  // ---------- Controls & Hero Combat ----------
+  triggerAttack() {
+    if (this.state !== "playing") return;
+    this.sfx.unlock();
+    this.performBasicAttack();
+  }
+
+  triggerSkill(slot) {
+    if (this.state !== "playing") return;
+    this.sfx.unlock();
+    const sk = this.heroDef.skills[slot];
+    if (!sk || this.heroCd[slot] > 0) return;
+
+    const p = this.player;
+    const cdr = clamp(p.stats.cdr + (this.superTimer > 0 ? 0.25 : 0), 0, 0.65);
+    this.heroCd[slot] = sk.cd * (1 - cdr);
+    p.pose = "slash";
+    p.poseTimer = 0.22;
+    this.addRage(10);
+    sk.cast(this, p);
+    this.recordSkillDmg(sk.name, 0);
+
+    // 赤焰龙魂剑 / 轩辕诛邪剑 unique proc!
+    if (p.stats.fireDragonProc && Math.random() < 0.38) {
+      const tgt = this.findRandomEnemy(p.x, p.y, 240);
+      const tx = tgt ? tgt.x : p.x + Math.cos(p.aimAngle) * 70;
+      const ty = tgt ? tgt.y : p.y + Math.sin(p.aimAngle) * 48;
+      this.fx.spawn("fire/flame-pillar", { x: tx, y: ty, palette: PALETTES.CRIMSON_BLADE });
+      this.fx.spawn("fire/meteor", { x: tx, y: ty, palette: PALETTES.ABYSS_GOLD });
+      this.spawnText(tx, ty - 34, "赤焰龙魂!", "#ff9d3b", 0.95);
+      this.applyAoeDamage(tx, ty, 78, p.stats.atk * 2.2, { burn: true, knock: 56, skillName: "赤焰龙魂" });
+    }
     this.emitHud();
   }
 
-  selectBlessing(id) {
-    if (this.state !== "levelup") return;
-    this.ownedBlessings[id] = (this.ownedBlessings[id] ?? 0) + 1;
-    this.rebuildEventBus();
-    this.sfx.play("xp");
-    this.fx.spawn("pickups/collect-burst", { x: this.player.x, y: this.player.y - 16, palette: PALETTES.ABYSS_GOLD });
-    this.setState("playing");
+  triggerUlt() {
+    if (this.state !== "playing" || this.rage < 100) return;
+    this.sfx.unlock();
+    this.rage = 0;
+    this.player.pose = "slash";
+    this.player.poseTimer = 0.45;
+    this.player.invulnTimer = Math.max(this.player.invulnTimer, 0.9);
+    this.cb.onToast?.("无双觉醒!", `${this.heroDef.ultimate.name} · 全属性暴涨 8 秒`);
+    this.heroDef.ultimate.cast(this, this.player);
     this.emitHud();
   }
 
-  purchaseUpgrade(id) {
-    const upLevel = this.meta.upgrades[id] ?? 0;
-    const def = CAMP_UPGRADES.find((u) => u.id === id);
-    if (!def || upLevel >= def.maxLv) return false;
-    const cost = getUpgradeCost(def, upLevel);
-    if (this.meta.jade < cost) return false;
-    this.meta.jade -= cost;
-    this.meta.upgrades[id] = upLevel + 1;
-    saveMeta(this.meta);
-    this.sfx.play("levelUp");
+  triggerDodge() {
+    if (this.state !== "playing" || this.dodgeCd > 0) return;
+    this.sfx.unlock();
+    const p = this.player;
+    this.dodgeCd = this.superTimer > 0 ? 1.15 : 1.55;
+    let dx = this.joyX;
+    let dy = this.joyY;
+    if (this.keys.has("KeyA") || this.keys.has("ArrowLeft")) dx -= 1;
+    if (this.keys.has("KeyD") || this.keys.has("ArrowRight")) dx += 1;
+    if (this.keys.has("KeyW") || this.keys.has("ArrowUp")) dy -= 1;
+    if (this.keys.has("KeyS") || this.keys.has("ArrowDown")) dy += 1;
+    const len = Math.hypot(dx, dy);
+    const ang = len > 0.15 ? Math.atan2(dy, dx) : p.aimAngle;
+    p.facing = Math.cos(ang) >= 0 ? 1 : -1;
+    p.dashVx = Math.cos(ang) * 320;
+    p.dashVy = Math.sin(ang) * 260;
+    p.dashTimer = 0.2;
+    p.invulnTimer = Math.max(p.invulnTimer, 0.36);
+    p.pose = "dash";
+    p.poseTimer = 0.24;
+    this.attackTimer = 0; // 0ms cancel
+    this.sfx.play("dash");
+    this.fx.spawn("spawn/poof", { x: p.x, y: p.y, palette: PALETTES.FROST_STEEL });
+
+    // Perfect Dodge check against nearby enemy projectiles, telegraphs, or lunging foes
+    let perfect = false;
+    for (const pr of this.enemyProjs) {
+      if (distSq(pr.x, pr.y, p.x, p.y) < 52 * 52) { perfect = true; break; }
+    }
+    if (!perfect) {
+      for (const tg of this.telegraphs) {
+        if (distSq(tg.x, tg.y, p.x, p.y) < (tg.radius + 14) ** 2) { perfect = true; break; }
+      }
+    }
+    if (!perfect) {
+      for (const e of this.enemies) {
+        if (!e.dead && e.state === "windup" && distSq(e.x, e.y, p.x, p.y) < 58 * 58) { perfect = true; break; }
+      }
+    }
+    if (perfect) {
+      this.slowMoTimer = 0.65;
+      this.perfectCritTimer = 2.0;
+      this.addRage(18);
+      this.sfx.play("parry");
+      this.fx.spawn("impacts/parry", { x: p.x, y: p.y - 12, palette: PALETTES.ABYSS_GOLD });
+      this.spawnText(p.x, p.y - 40, "极限闪避!", "#ffdc6b", 1.25);
+      if (this.heroDef.id === "zhaoyun") {
+        this.heroCd[1] = 0;
+        this.spawnText(p.x, p.y - 56, "七进七出重置!", "#9ee3ff", 0.95);
+      }
+    }
+  }
+
+  activateSuperMode(duration = 8.0) {
+    this.superTimer = Math.max(this.superTimer, duration);
+    this.fx.spawn("arcane/rune-circle", { x: this.player.x, y: this.player.y, maxLife: 1.6, palette: PALETTES.ABYSS_GOLD });
+  }
+
+  punchZoom(target = 1.05, dur = 0.2) {
+    this.zoomTarget = target;
+    this.zoomTimer = dur;
+  }
+
+  addShake(amp = 3.5, dur = 0.18) {
+    this.shakeAmp = Math.max(this.shakeAmp, amp);
+    this.shakeTimer = Math.max(this.shakeTimer, dur);
+  }
+
+  addRage(amount) {
+    if (this.superTimer > 0) return;
+    this.rage = Math.min(100, this.rage + amount);
+  }
+
+  // ---------- Basic Attack (Auto-target per General archetype) ----------
+  performBasicAttack() {
+    const p = this.player;
+    const rangeMap = { cleave: 86, spear: 98, wave: 132, talisman: 215 };
+    const reach = rangeMap[this.heroDef.basicType] ?? 90;
+    const tgt = this.findNearestEnemy(p.x, p.y, reach);
+    if (!tgt && this.attackTimer > 0) return false;
+
+    const ang = tgt ? Math.atan2(tgt.y - p.y, tgt.x - p.x) : p.aimAngle;
+    p.aimAngle = ang;
+    p.facing = Math.cos(ang) >= 0 ? 1 : -1;
+    p.pose = "slash";
+    p.poseTimer = 0.18;
+
+    const rateMult = p.stats.atkRate * (this.superTimer > 0 ? 1.25 : 1) * (this.baguaBuffTimer > 0 ? 1.15 : 1);
+    const baseInterval = 0.52 / Math.max(0.5, rateMult);
+    this.attackTimer = baseInterval;
+    this.attackStep = (this.attackStep + 1) % 3;
+
+    const superAtk = this.superTimer > 0 ? 1.25 : 1;
+    const baguaAtk = this.baguaBuffTimer > 0 ? 1.18 : 1;
+    const dmg = p.stats.atk * superAtk * baguaAtk * (this.attackStep === 2 ? 1.38 : 1.0);
+
+    if (this.heroDef.basicType === "cleave") {
+      const fx = this.attackStep === 2 ? "melee/heavy-cleave" : this.attackStep === 1 ? "melee/double-slash" : "melee/sword-slash";
+      this.fx.spawn(fx, { x: p.x + p.facing * 18, y: p.y, flip: p.facing < 0, palette: PALETTES.CRIMSON_BLADE });
+      this.applyAoeDamage(p.x + Math.cos(ang) * 32, p.y + Math.sin(ang) * 22, this.attackStep === 2 ? 68 : 54, dmg, {
+        knock: this.attackStep === 2 ? 52 : 24,
+        breakShield: this.attackStep === 2,
+        skillName: this.heroDef.basicName,
+      });
+      this.sfx.play(this.attackStep === 2 ? "heavyCleave" : this.attackStep === 1 ? "slash2" : "slash1");
+    } else if (this.heroDef.basicType === "spear") {
+      this.fx.spawn(this.attackStep === 2 ? "melee/spear-sweep" : "melee/thrust", {
+        x: p.x + p.facing * 20, y: p.y, flip: p.facing < 0, palette: PALETTES.FROST_STEEL,
+      });
+      this.applyAoeDamage(p.x + Math.cos(ang) * 42, p.y + Math.sin(ang) * 28, this.attackStep === 2 ? 66 : 48, dmg * 1.05, {
+        chill: this.attackStep === 2 ? 1.8 : 0,
+        knock: 22,
+        skillName: this.heroDef.basicName,
+      });
+      this.spawnPlayerProj({
+        x: p.x, y: p.y, angle: ang, speed: 300, radius: 11, dmg: dmg * 0.65,
+        pierce: 3, life: 0.42, fxId: "ice/ice-lance", palette: PALETTES.FROST_STEEL, skillName: this.heroDef.basicName,
+      });
+      this.sfx.play(this.attackStep === 2 ? "slash3" : "slash2");
+    } else if (this.heroDef.basicType === "wave") {
+      this.fx.spawn(this.attackStep === 2 ? "melee/spin-slash" : "melee/double-slash", {
+        x: p.x + p.facing * 16, y: p.y, flip: p.facing < 0, palette: PALETTES.SOUL_JADE,
+      });
+      this.applyAoeDamage(p.x + Math.cos(ang) * 34, p.y + Math.sin(ang) * 24, 68, dmg, {
+        knock: 40, breakShield: true, skillName: this.heroDef.basicName,
+      });
+      this.spawnPlayerProj({
+        x: p.x, y: p.y, angle: ang, speed: 240, radius: 18, dmg: dmg * 0.78,
+        pierce: 6, life: 0.7, fxId: "projectiles/energy-disc", palette: PALETTES.SOUL_JADE, skillName: this.heroDef.basicName,
+      });
+      this.sfx.play(this.attackStep === 2 ? "heavyCleave" : "slash1");
+    } else {
+      // Zhuge Liang talisman / feather fan
+      const n = this.attackStep === 2 ? 3 : 1;
+      for (let i = 0; i < n; i++) {
+        this.spawnPlayerProj({
+          x: p.x, y: p.y, angle: ang + (i - (n - 1) / 2) * 0.2, speed: 245, radius: 12,
+          dmg: dmg * (n > 1 ? 0.78 : 1.05), pierce: 2, homing: true, life: 1.4,
+          fxId: "holy/sunburst", palette: PALETTES.THUNDER_GOLD, skillName: this.heroDef.basicName,
+        });
+      }
+      this.sfx.play("lightning");
+    }
     return true;
   }
 
-  equipSkill(slotIdx, skillId) {
-    if (slotIdx < 0 || slotIdx > 2 || !SKILL_MAP[skillId]) return;
-    const eq = [...this.meta.equippedSkills];
-    const existing = eq.indexOf(skillId);
-    if (existing !== -1 && existing !== slotIdx) {
-      // swap
-      eq[existing] = eq[slotIdx];
-    }
-    eq[slotIdx] = skillId;
-    this.meta.equippedSkills = eq;
-    saveMeta(this.meta);
-    this.sfx.play("xp");
-  }
-
-  // ---------- Touch & Mobile Control Public API ----------
-  pressAttack() {
-    if (this.state !== "playing" || !this.player || this.player.fsm === "dead") return;
-    this.sfx.unlock();
-    this.attackHeld = true;
-    this.attackHoldTime = 0;
-    this.queueAction("attack");
-  }
-
-  releaseAttack() {
-    if (this.state === "playing" && this.player && this.player.isCharging && this.player.chargeTime >= 0.28) {
-      this.queueAction("heavy");
-    }
-    this.attackHeld = false;
-    this.attackHoldTime = 0;
-    if (this.player) {
-      this.player.isCharging = false;
-      this.player.chargeTime = 0;
-    }
-  }
-
-  pressDash() {
-    if (this.state !== "playing" || !this.player || this.player.fsm === "dead") return;
-    this.sfx.unlock();
-    this.queueAction("dash");
-  }
-
-  castEquippedSkill(slotIdx) {
-    if (this.state !== "playing" || !this.player || this.player.fsm === "dead") return;
-    this.sfx.unlock();
-    this.queueAction(`skill_${slotIdx}`);
-  }
-
-  castUltimate() {
-    if (this.state !== "playing" || !this.player || this.player.fsm === "dead") return;
-    if (this.player.rage < 100) return;
-    this.sfx.unlock();
-    this.queueAction("ultimate");
-  }
-
-  queueAction(action) {
-    this.bufferedAction = action;
-    this.bufferTimer = INPUT_BUFFER_TIME;
-  }
-
-  punchZoom(target = 1.045, dur = 0.2) {
-    this.camZoom = Math.max(this.camZoom, target);
-    this.camZoomTarget = 1.0;
-    this._zoomDecay = dur > 0 ? 1 / dur : 6;
-  }
-
-  addShake(amp, dur) {
-    this.shakeAmp = Math.max(this.shakeAmp, amp);
-    this.shakeTime = Math.max(this.shakeTime, dur);
-  }
-
-  addDecal(kind, x, y, r) {
-    this.arena.addDecal(kind, x, y, r);
-  }
-
-  addRage(amt) {
-    if (!this.player) return;
-    this.player.rage = Math.min(100, this.player.rage + amt * this.player.stats.rageMult);
-  }
-
-  spawnText(x, y, text, color = "#fff4e0", scale = 1.0) {
-    this.texts.push({
-      x: x + (Math.random() - 0.5) * 12,
-      y,
-      vy: -42 - Math.random() * 14,
-      text,
-      color,
-      scale,
-      life: 0.72,
-      age: 0,
-    });
-  }
-
-  spawnHazard(h) {
-    const item = { ...h, age: 0, tick: 0 };
-    this.hazards.push(item);
-    this.fx.spawn(h.fxId, {
-      x: h.x,
-      y: h.y,
-      palette: h.palette,
-      maxLife: h.life,
-      follow: () => (item._dead ? null : { x: item.x, y: item.y }),
-    });
-  }
-
-  hasSynergy(id) {
-    return this.activeSynergies.some((s) => s.id === id);
-  }
-
-  // ---------- Input Binding (Keyboard + Mobile Floating Thumbstick) ----------
-  bindInputs() {
-    window.addEventListener("keydown", (e) => {
-      const k = e.key.toLowerCase();
-      if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(k) && this.state === "playing") {
-        e.preventDefault();
-      }
-      this.keys.add(k);
-
-      if (this.state === "levelup") {
-        if (k === "1" || k === "2" || k === "3") this.cb.onQuickPick?.(parseInt(k, 10) - 1);
-        return;
-      }
-      if (k === "escape" || k === "p") {
-        if (this.state === "playing" || this.state === "paused") this.togglePause();
-        return;
-      }
-      if (k === "m") {
-        this.sfx.toggleMute();
-        this.emitHud();
-        return;
-      }
-      if (this.state !== "playing") return;
-
-      this.sfx.unlock();
-      if (k === " " || k === "shift") this.pressDash();
-      else if (k === "j") this.pressAttack();
-      else if (k === "q" || k === "1") this.castEquippedSkill(0);
-      else if (k === "e" || k === "2") this.castEquippedSkill(1);
-      else if (k === "r" || k === "3") {
-        if (this.player.rage >= 100) this.castUltimate();
-        else this.castEquippedSkill(2);
-      } else if (k === "u") this.castUltimate();
-      else if (k === "f") this.toggleAutoAttack();
-    });
-
-    window.addEventListener("keyup", (e) => {
-      const k = e.key.toLowerCase();
-      this.keys.delete(k);
-      if (k === "j") this.releaseAttack();
-    });
-
-    const getCanvasPos = (ev) => {
-      const rect = this.canvas.getBoundingClientRect();
-      return {
-        x: ((ev.clientX - rect.left) / rect.width) * this.viewW,
-        y: ((ev.clientY - rect.top) / rect.height) * this.viewH,
-      };
-    };
-
-    this.canvas.addEventListener("pointerdown", (ev) => {
-      if (this.state !== "playing") return;
-      ev.preventDefault();
-      this.sfx.unlock();
-      if (ev.button === 2) {
-        this.pressDash();
-        return;
-      }
-      this.joyPointerId = ev.pointerId;
-      const p = getCanvasPos(ev);
-      this.joyOrigin = p;
-      this.joyKnob = p;
-      this.joyVecX = 0;
-      this.joyVecY = 0;
-      this.joyStartTime = performance.now();
-    });
-
-    window.addEventListener("pointermove", (ev) => {
-      if (this.joyPointerId !== ev.pointerId || !this.joyOrigin) return;
-      const p = getCanvasPos(ev);
-      const dx = p.x - this.joyOrigin.x;
-      const dy = p.y - this.joyOrigin.y;
-      const d = Math.hypot(dx, dy);
-      const maxR = 30;
-      if (d > 4) {
-        const clamped = Math.min(d, maxR);
-        this.joyVecX = dx / d;
-        this.joyVecY = dy / d;
-        this.joyKnob = {
-          x: this.joyOrigin.x + this.joyVecX * clamped,
-          y: this.joyOrigin.y + this.joyVecY * clamped,
-        };
-      } else {
-        this.joyVecX = 0;
-        this.joyVecY = 0;
-        this.joyKnob = p;
-      }
-    });
-
-    const endJoy = (ev) => {
-      if (this.joyPointerId !== ev.pointerId) return;
-      if (this.state === "playing" && this.joyOrigin && this.joyKnob) {
-        const elapsed = performance.now() - this.joyStartTime;
-        const d = Math.hypot(this.joyKnob.x - this.joyOrigin.x, this.joyKnob.y - this.joyOrigin.y);
-        if (elapsed < 190 && d > 22) {
-          // Quick flick swipe -> Dash in swipe direction!
-          this.player.dashDirX = this.joyVecX;
-          this.player.dashDirY = this.joyVecY;
-          this.pressDash();
-        } else if (elapsed < 180 && d < 6) {
-          // Single quick tap -> snappy combo attack
-          this.pressAttack();
-          this.releaseAttack();
-        }
-      }
-      this.joyPointerId = null;
-      this.joyOrigin = null;
-      this.joyKnob = null;
-      this.joyVecX = 0;
-      this.joyVecY = 0;
-    };
-    window.addEventListener("pointerup", endJoy);
-    window.addEventListener("pointercancel", endJoy);
-    this.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
-  }
-
-  // ---------- Main Update Loop ----------
+  // ---------- Update Loop ----------
   update(rawDt) {
-    this.worldTime += rawDt;
-
-    // Camera zoom spring always updates smoothly
-    this.camZoom += (this.camZoomTarget - this.camZoom) * Math.min(1, rawDt * 9);
-    if (this.shakeTime > 0) {
-      this.shakeTime = Math.max(0, this.shakeTime - rawDt);
-      if (this.shakeTime === 0) this.shakeAmp = 0;
+    this.elapsed += rawDt;
+    if (this.state === "city") {
+      this.cityTime += rawDt;
+      this.updateEmbers(rawDt);
+      return;
     }
-    if (this.flashTimer > 0) this.flashTimer = Math.max(0, this.flashTimer - rawDt);
-
-    if (this.state === "lobby") {
-      this.camX = ARENA_W / 2 - this.viewW / 2 + Math.sin(this.worldTime * 0.35) * 14;
-      this.camY = ARENA_H / 2 - this.viewH / 2 - 20 + Math.cos(this.worldTime * 0.25) * 8;
-      this.player.animTime += rawDt;
-      this.updateCape(rawDt, 24, 0);
-      this.arena.update(rawDt);
-      this.fx.update(rawDt, this.camX, this.camY);
+    if (this.state !== "playing") {
+      // Still gently decay FX while paused/levelup? Keep crisp freeze for levelup/pause
       return;
     }
 
-    if (this.state !== "playing") return;
-
-    // Non-stuttering hitstop: freeze entities, keep VFX & shake alive!
-    if (this.hitstopTimer > 0) {
-      this.hitstopTimer -= rawDt;
-      this.fx.update(rawDt * 0.45, this.camX, this.camY);
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer -= rawDt;
       return;
     }
 
-    // Bullet-time slow motion (Perfect Dodge / Ultimate)
-    let timeScale = 1.0;
-    if (this.slowMoTimer > 0) {
-      this.slowMoTimer -= rawDt;
-      timeScale = 0.28;
-    }
+    const timeScale = this.slowMoTimer > 0 ? 0.28 : 1.0;
+    if (this.slowMoTimer > 0) this.slowMoTimer = Math.max(0, this.slowMoTimer - rawDt);
     const dt = rawDt * timeScale;
 
-    for (let i = this.delayedTasks.length - 1; i >= 0; i--) {
-      this.delayedTasks[i].t -= dt;
-      if (this.delayedTasks[i].t <= 0) {
-        const task = this.delayedTasks.splice(i, 1)[0];
-        task.fn();
-      }
-    }
-
+    this.time += dt;
     this.arena.update(dt);
-    this.updateWaves(dt);
-    this.updatePlayer(rawDt * (this.slowMoTimer > 0 ? 0.85 : 1.0));
+    this.updateDelayed(dt);
+    this.updateTimers(rawDt, dt);
+    this.updatePlayer(rawDt, dt);
+    this.updateAutoSkills(dt);
+    this.updateOrbitBlades(dt);
+    this.updateSpawning(dt);
+    this.updateTerrainProps(dt);
+    this.updateSpatialGrid();
     this.updateEnemies(dt);
+    this.updateAllies(dt);
+    this.updatePlayerProjs(dt);
+    this.updateEnemyProjs(dt);
     this.updateHazards(dt);
-    this.updateOrbits(dt);
-    this.updateProjectiles(dt);
-    this.updateEnemyProjectiles(dt);
-    this.updateDrops(dt);
     this.updateTelegraphs(dt);
+    this.updatePickups(dt);
     this.updateTexts(rawDt);
-    this.updateAfterimages(rawDt);
-    this.updateLightningArcs(rawDt);
+    this.updateCamera(rawDt);
 
-    if (this.comboTimer > 0) {
-      this.comboTimer -= rawDt;
-      if (this.comboTimer <= 0) this.comboCount = 0;
+    const camLeft = this.camX - this.viewW / 2;
+    const camTop = this.camY - this.viewH / 2;
+    this.fx.update(dt, camLeft, camTop);
+
+    // Check target survival timer in non-endless modes (boss mode ends on boss kill or timer)
+    if (!this.mode.endless && !this.mode.instantBoss && this.time >= this.mode.targetSec) {
+      this.finishRun(true);
+      return;
     }
 
-    // Camera spring follow (slight look-ahead in facing direction)
-    const targetCamX = clamp(this.player.x + this.player.facing * 12 - this.viewW / 2, 0, ARENA_W - this.viewW);
-    const targetCamY = clamp(this.player.y - this.viewH / 2 - 12, 0, ARENA_H - this.viewH);
-    this.camX += (targetCamX - this.camX) * Math.min(1, rawDt * 9);
-    this.camY += (targetCamY - this.camY) * Math.min(1, rawDt * 9);
-
-    this.fx.update(this.slowMoTimer > 0 ? rawDt * 0.65 : rawDt, this.camX, this.camY);
-
-    this.hudTimer += rawDt;
-    if (this.hudTimer >= 0.06) {
-      this.hudTimer = 0;
+    this.hudTick += rawDt;
+    if (this.hudTick >= 0.08) {
+      this.hudTick = 0;
       this.emitHud();
     }
   }
 
-  updateCape(dt, windX = 0, windY = 0) {
-    if (this.capeNodes.length === 0) return;
-    const p = this.player;
-    const anchorX = p.x - p.facing * 6;
-    const anchorY = p.y - 25;
-    this.capeNodes[0].x = anchorX;
-    this.capeNodes[0].y = anchorY;
-
-    for (let i = 1; i < this.capeNodes.length; i++) {
-      const prev = this.capeNodes[i - 1];
-      const cur = this.capeNodes[i];
-      cur.x += (-p.facing * 32 + windX + Math.sin(this.worldTime * 8 + i) * 14) * dt;
-      cur.y += (26 + windY) * dt;
-      const dx = cur.x - prev.x;
-      const dy = cur.y - prev.y;
-      const d = Math.hypot(dx, dy);
-      const seg = 5.2;
-      if (d > seg) {
-        cur.x = prev.x + (dx / d) * seg;
-        cur.y = prev.y + (dy / d) * seg;
+  updateEmbers(dt) {
+    for (let i = 0; i < this.embers.length; i++) {
+      const m = this.embers[i];
+      m.phase += dt * 3;
+      m.x += (m.vx + Math.sin(m.phase) * 8) * dt;
+      m.y += m.vy * dt;
+      if (m.y < -12 || m.x < -12 || m.x > this.viewW + 12) {
+        this.embers[i] = this._makeEmber(false);
       }
     }
   }
 
-  // ---------- Waves & 6 Boss Spawner ----------
-  updateWaves(dt) {
-    const stageDef = this.currentStage;
-    const waveDef = stageDef.waves[this.waveIdx];
-    if (!waveDef) return;
-
-    const diffMult = this.difficulty === "hell" ? 1.55 : 1.0;
-    const endlessMult = this.isEndless ? 1 + this.endlessLoop * 0.35 : 1.0;
-    const scale = diffMult * endlessMult;
-
-    if (!this.bossSpawned && this.enemies.length < waveDef.maxAlive) {
-      this.spawnTimer -= dt;
-      if (this.spawnTimer <= 0) {
-        this.spawnTimer = waveDef.interval / Math.sqrt(endlessMult);
-        const type = waveDef.pool[Math.floor(Math.random() * waveDef.pool.length)];
-        this.spawnEnemy(type, scale);
+  updateDelayed(dt) {
+    for (let i = this.delayedTasks.length - 1; i >= 0; i--) {
+      this.delayedTasks[i].t -= dt;
+      if (this.delayedTasks[i].t <= 0) {
+        const fn = this.delayedTasks[i].fn;
+        this.delayedTasks.splice(i, 1);
+        fn();
       }
     }
+  }
 
-    if (this.bossSpawned) {
-      if (this.bossRef && this.bossRef.dead) {
-        this.bossRef = null;
-        this.bossSpawned = false;
-        this.onStageCleared();
+  updateTimers(rawDt, dt) {
+    for (let i = 0; i < 3; i++) {
+      if (this.heroCd[i] > 0) this.heroCd[i] = Math.max(0, this.heroCd[i] - rawDt);
+    }
+    if (this.dodgeCd > 0) this.dodgeCd = Math.max(0, this.dodgeCd - rawDt);
+    if (this.superTimer > 0) {
+      this.superTimer = Math.max(0, this.superTimer - rawDt);
+      if (Math.random() < 0.28) {
+        this.fx.spawn("fire/spirit-flame", {
+          x: this.player.x + (Math.random() - 0.5) * 26,
+          y: this.player.y - 4 + (Math.random() - 0.5) * 14,
+          palette: PALETTES.ABYSS_GOLD,
+        });
       }
+    }
+    if (this.perfectCritTimer > 0) this.perfectCritTimer = Math.max(0, this.perfectCritTimer - rawDt);
+    if (this.baguaBuffTimer > 0) this.baguaBuffTimer = Math.max(0, this.baguaBuffTimer - dt);
+    if (this.trialTimer > 0) this.trialTimer = Math.max(0, this.trialTimer - dt);
+    if (this.comboTimer > 0) {
+      this.comboTimer -= dt;
+      if (this.comboTimer <= 0) this.combo = 0;
+    }
+  }
+
+  updatePlayer(rawDt, dt) {
+    const p = this.player;
+    p.animTime += rawDt;
+    if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - rawDt);
+    if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - rawDt);
+    if (p.poseTimer > 0) p.poseTimer = Math.max(0, p.poseTimer - rawDt);
+
+    if (p.dashTimer > 0) {
+      p.dashTimer -= rawDt;
+      p.x = clamp(p.x + p.dashVx * rawDt, WALL_PAD, ARENA_W - WALL_PAD);
+      p.y = clamp(p.y + p.dashVy * rawDt, WALL_PAD, ARENA_H - WALL_PAD);
       return;
     }
 
-    if (this.waveKills >= waveDef.targetKills) {
-      if (this.isEndless) {
-        this.endlessLoop++;
-        this.waveKills = 0;
-        this.bossSpawned = true;
-        const bossPool = ["huaxiong", "xurong", "yanliang", "zhangjiao", "zhouyu", "lubu"];
-        const bt = bossPool[this.endlessLoop % bossPool.length];
-        this.bossRef = this.spawnEnemy(bt, scale, true);
-        this.sfx.play("bossRoar");
-        this.punchZoom(1.06, 0.3);
-        this.addShake(6, 0.4);
-        this.cb.onBanner?.(ENEMY_DEFS[bt].name, `无尽第 ${this.endlessLoop} 劫`);
-      } else if (waveDef.bossSpawn) {
-        this.bossSpawned = true;
-        this.bossRef = this.spawnEnemy(stageDef.boss, scale, true);
-        this.sfx.play("bossRoar");
-        this.punchZoom(1.065, 0.32);
-        this.addShake(6, 0.45);
-        this.cb.onBanner?.(ENEMY_DEFS[stageDef.boss].name, ENEMY_DEFS[stageDef.boss].title);
+    let ix = this.joyX;
+    let iy = this.joyY;
+    if (this.keys.has("KeyA") || this.keys.has("ArrowLeft")) ix -= 1;
+    if (this.keys.has("KeyD") || this.keys.has("ArrowRight")) ix += 1;
+    if (this.keys.has("KeyW") || this.keys.has("ArrowUp")) iy -= 1;
+    if (this.keys.has("KeyS") || this.keys.has("ArrowDown")) iy += 1;
+    const mag = Math.hypot(ix, iy);
+    if (mag > 1) { ix /= mag; iy /= mag; }
+
+    const spd = p.stats.moveSpeed * (this.superTimer > 0 ? 1.25 : 1) * (this.baguaBuffTimer > 0 ? 1.15 : 1);
+    p.vx = ix * spd;
+    p.vy = iy * spd;
+    p.x = clamp(p.x + p.vx * rawDt, WALL_PAD, ARENA_W - WALL_PAD);
+    p.y = clamp(p.y + p.vy * rawDt, WALL_PAD, ARENA_H - WALL_PAD);
+
+    if (Math.abs(ix) > 0.08) p.facing = ix > 0 ? 1 : -1;
+    if (mag > 0.12) p.aimAngle = Math.atan2(iy, ix);
+    if (p.poseTimer <= 0) p.pose = mag > 0.12 ? "run" : "idle";
+
+    // Auto-target nearest enemy for smooth Undead Slayer AttackOn combat feel
+    this.attackTimer -= dt;
+    if (this.attackTimer <= 0) {
+      const range = this.heroDef.basicType === "talisman" ? 215 : this.heroDef.basicType === "wave" ? 132 : 98;
+      if (this.findNearestEnemy(p.x, p.y, range)) {
+        this.performBasicAttack();
       } else {
-        this.waveIdx++;
-        this.cb.onBanner?.(`第 ${this.waveIdx + 1} / ${stageDef.waves.length} 波`, "杀退亡灵 · 迎击敌将");
+        this.attackTimer = 0.08;
       }
     }
   }
 
-  spawnEnemyNearCenter(type, radius, angle) {
-    const x = clamp(this.player.x + Math.cos(angle) * radius, ARENA_WALL + 28, ARENA_W - ARENA_WALL - 28);
-    const y = clamp(this.player.y + Math.sin(angle) * (radius * 0.8), ARENA_WALL + 28, ARENA_H - ARENA_WALL - 28);
-    return this._createEnemy(type, x, y, this.difficulty === "hell" ? 1.5 : 1.0, false);
-  }
-
-  spawnEnemy(type, hpMult = 1, forceBoss = false) {
-    const pad = ARENA_WALL + 26;
-    let x = ARENA_W / 2;
-    let y = ARENA_H / 2;
-    if (forceBoss) {
-      x = clamp(this.player.x, pad + 60, ARENA_W - pad - 60);
-      y = clamp(this.player.y - 125, pad + 40, ARENA_H - pad - 40);
-    } else {
-      const ang = Math.random() * Math.PI * 2;
-      const r = 135 + Math.random() * 55;
-      x = clamp(this.player.x + Math.cos(ang) * r, pad, ARENA_W - pad);
-      y = clamp(this.player.y + Math.sin(ang) * r, pad, ARENA_H - pad);
+  updateAutoSkills(dt) {
+    const p = this.player;
+    const cdr = clamp(p.stats.cdr + (this.superTimer > 0 ? 0.25 : 0), 0, 0.65);
+    for (const [id, lv] of Object.entries(this.ownedActive)) {
+      const def = ACTIVE_MAP[id];
+      if (!def || !def.trigger) continue;
+      this.activeCooldowns[id] = (this.activeCooldowns[id] ?? 0.5) - dt;
+      if (this.activeCooldowns[id] <= 0) {
+        const evo = Boolean(def.evoId && this.evolvedSet.has(def.evoId));
+        this.activeCooldowns[id] = Math.max(0.55, def.cd * (evo ? 0.85 : 1) * (1 - cdr));
+        def.trigger(this, p, lv, evo);
+      }
     }
-    return this._createEnemy(type, x, y, hpMult, forceBoss);
   }
 
-  _createEnemy(type, x, y, hpMult, isBossFlag) {
-    const def = ENEMY_DEFS[type];
-    const scaledHp = Math.round(def.hp * hpMult);
-    const e = {
-      id: this.nextEnemyId++,
+  updateOrbitBlades(dt) {
+    const count = this.player.stats.orbitBlades;
+    if (!count) return;
+    this.orbitAngle += dt * 4.1;
+    const rad = 52;
+    const now = this.time;
+    const dmg = this.player.stats.atk * 0.9 * this.player.stats.skillDmgMult;
+    for (let i = 0; i < count; i++) {
+      const a = this.orbitAngle + (i * Math.PI * 2) / count;
+      const bx = this.player.x + Math.cos(a) * rad;
+      const by = this.player.y + Math.sin(a) * rad * 0.72;
+      const near = this.grid.query(bx, by, 26, this._queryBuf);
+      for (let j = 0; j < near.length; j++) {
+        const e = near[j];
+        if (e.dead) continue;
+        if (distSq(bx, by, e.x, e.y) > (e.radius + 14) ** 2) continue;
+        const lastHit = this.orbitHitMap.get(e) ?? -10;
+        if (now - lastHit >= 0.34) {
+          this.orbitHitMap.set(e, now);
+          this.damageEnemy(e, dmg, { knock: 20, skillName: "剑刃风暴", hitX: bx, hitY: by });
+        }
+      }
+    }
+  }
+
+  updateSpawning(dt) {
+    const cap = this.save.quality === "eco" ? 70 : 110;
+    const t = this.time;
+    const rate = this.mode.treasure
+      ? 0.42
+      : this.mode.instantBoss
+      ? 2.2
+      : clamp(1.35 - t * 0.0032, 0.32, 1.35);
+
+    this.spawnTimer -= dt;
+    if (this.spawnTimer <= 0 && this.enemies.length < cap) {
+      this.spawnTimer = rate;
+      const batch = this.mode.treasure ? 3 : t > 150 ? 4 : t > 60 ? 3 : 2;
+      for (let i = 0; i < batch && this.enemies.length < cap; i++) {
+        this.spawnEnemyFromPool();
+      }
+    }
+
+    this.eliteTimer -= dt;
+    if (this.eliteTimer <= 0) {
+      this.eliteTimer = this.mode.eliteBoost ? 22 : 38;
+      const elites = this.map.elites;
+      const type = elites[Math.floor(Math.random() * elites.length)];
+      this.spawnEnemyTypeNearPlayer(type);
+      if (t >= 240 || this.mode.eliteBoost) {
+        this.spawnEnemyTypeNearPlayer(elites[(Math.floor(Math.random() * elites.length))]);
+      }
+      this.cb.onToast?.("精英来袭!", ENEMY_DEFS[type]?.name ?? "精英敌将");
+    }
+
+    if (!this.bossSpawned && this.time >= this.mode.bossAtSec) {
+      this.bossSpawned = true;
+      const bossType = this.map.boss;
+      const b = this.spawnEnemyTypeNearPlayer(bossType, 180);
+      this.activeBoss = b;
+      this.sfx.play("bossRoar");
+      this.addShake(6, 0.4);
+      this.cb.onToast?.("魔将降临!", `${ENEMY_DEFS[bossType].name} · ${ENEMY_DEFS[bossType].title}`);
+    }
+
+    // 8 Random Combat Events!
+    this.eventTimer -= dt;
+    if (this.eventTimer <= 0 && !this.mode.instantBoss) {
+      this.eventTimer = this.mode.treasure ? 20 : 38;
+      this.triggerRandomEvent();
+    }
+  }
+
+  triggerRandomEvent() {
+    const ev = RANDOM_EVENTS[Math.floor(Math.random() * RANDOM_EVENTS.length)];
+    this.cb.onToast?.(`异变 · ${ev.name}`, ev.sub);
+    const p = this.player;
+    if (ev.id === "horde") {
+      const cap = this.save.quality === "eco" ? 70 : 110;
+      for (let i = 0; i < 12 && this.enemies.length < cap; i++) {
+        const a = (i * Math.PI * 2) / 12;
+        const x = clamp(p.x + Math.cos(a) * 190, WALL_PAD, ARENA_W - WALL_PAD);
+        const y = clamp(p.y + Math.sin(a) * 130, WALL_PAD, ARENA_H - WALL_PAD);
+        this.spawnSpecificEnemy(this.map.pool[i % this.map.pool.length], x, y);
+      }
+    } else if (ev.id === "elite_wave") {
+      for (let i = 0; i < 2; i++) this.spawnEnemyTypeNearPlayer(this.map.elites[i % this.map.elites.length]);
+    } else if (ev.id === "treasure_chest") {
+      const x = clamp(p.x + (Math.random() < 0.5 ? -110 : 110), WALL_PAD + 20, ARENA_W - WALL_PAD - 20);
+      const y = clamp(p.y + (Math.random() - 0.5) * 90, WALL_PAD + 20, ARENA_H - WALL_PAD - 20);
+      this.spawnSpecificEnemy("chest", x, y);
+      this.fx.spawn("spawn/spawn-portal", { x, y, palette: PALETTES.ABYSS_GOLD });
+    } else if (ev.id === "meteor_rain") {
+      for (let i = 0; i < 5; i++) {
+        this.delayedTasks.push({
+          t: i * 0.45,
+          fn: () => {
+            const tx = clamp(p.x + (Math.random() - 0.5) * 180, WALL_PAD, ARENA_W - WALL_PAD);
+            const ty = clamp(p.y + (Math.random() - 0.5) * 120, WALL_PAD, ARENA_H - WALL_PAD);
+            this.telegraphs.push({ x: tx, y: ty, radius: 38, timer: 0.9, maxTimer: 0.9, dmg: 18 + this.map.id * 6, kind: "meteor" });
+          },
+        });
+      }
+    } else if (ev.id === "abyss_rift") {
+      const rx = clamp(p.x + 120, WALL_PAD + 40, ARENA_W - WALL_PAD - 40);
+      const ry = clamp(p.y, WALL_PAD + 40, ARENA_H - WALL_PAD - 40);
+      this.fx.spawn("shadow/black-hole", { x: rx, y: ry, maxLife: 3.0, palette: PALETTES.DEMON_VOID });
+      for (let i = 0; i < 5; i++) this.spawnSpecificEnemy("bomber", rx + (Math.random() - 0.5) * 40, ry + (Math.random() - 0.5) * 30);
+    } else if (ev.id === "hero_phantom") {
+      for (let i = 0; i < 2; i++) {
+        this.spawnAlly({
+          kind: "spirit", x: p.x + (i ? 32 : -32), y: p.y,
+          dmg: p.stats.atk * 1.45, life: 15, range: 36, speed: 150, skillName: "英灵幻影",
+        });
+      }
+      this.fx.spawn("holy/holy-pillar", { x: p.x, y: p.y, palette: PALETTES.ABYSS_GOLD });
+    } else if (ev.id === "weapon_trial") {
+      this.trialTimer = 14;
+      this.spawnEnemyTypeNearPlayer(this.map.elites[0]);
+    } else if (ev.id === "demon_boss" && !this.activeBoss) {
+      const hidden = Math.random() < 0.5 ? "dongzhuo" : "caocao";
+      const hb = this.spawnEnemyTypeNearPlayer(hidden, 190);
+      this.activeBoss = hb;
+      this.sfx.play("bossRoar");
+    }
+  }
+
+  updateTerrainProps(dt) {
+    this.terrainTimer -= dt;
+    if (this.map.theme === "yellow_turban" && this.terrainTimer <= 0) {
+      this.terrainTimer = 6.5;
+      const tx = clamp(this.player.x + (Math.random() - 0.5) * 200, WALL_PAD, ARENA_W - WALL_PAD);
+      const ty = clamp(this.player.y + (Math.random() - 0.5) * 140, WALL_PAD, ARENA_H - WALL_PAD);
+      this.telegraphs.push({ x: tx, y: ty, radius: 38, timer: 1.0, maxTimer: 1.0, dmg: 14 + this.map.id * 4, kind: "lightning" });
+    } else if (this.map.theme === "chibi" && this.terrainTimer <= 0) {
+      this.terrainTimer = 9.0;
+      const y = clamp(this.player.y + (Math.random() - 0.5) * 90, WALL_PAD + 30, ARENA_H - WALL_PAD - 30);
+      this.hazards.push({
+        kind: "firewave", fxId: "fire/fire-breath", palette: PALETTES.CRIMSON_BLADE,
+        x: WALL_PAD + 10, y, vx: 88, vy: 0, radius: 44, dmg: this.player.stats.atk * 0.75,
+        burn: true, life: 5.5, tickCd: 0, skillName: "连环火船",
+      });
+      this.fx.spawn("fire/fire-ring", { x: WALL_PAD + 14, y, palette: PALETTES.CRIMSON_BLADE });
+    }
+
+    if (this.map.theme === "hulao") {
+      this.barrelTimer -= dt;
+      if (this.barrelTimer <= 0) {
+        this.barrelTimer = 14;
+        const barrels = this.enemies.filter((e) => e.type === "barrel" && !e.dead).length;
+        if (barrels < 3) this.spawnBarrels(2);
+      }
+    }
+
+    for (const sh of this.baguaShrines) {
+      if (sh.cd > 0) sh.cd -= dt;
+      if (sh.cd <= 0 && distSq(this.player.x, this.player.y, sh.x, sh.y) < sh.r * sh.r) {
+        sh.cd = 12;
+        const heal = Math.round(this.player.maxHp * 0.14);
+        this.player.hp = Math.min(this.player.maxHp, this.player.hp + heal);
+        this.baguaBuffTimer = 6.0;
+        this.fx.spawn("holy/heal-aoe", { x: sh.x, y: sh.y, palette: PALETTES.SOUL_JADE });
+        this.spawnText(sh.x, sh.y - 36, `八卦灵阵 +${heal}`, "#7ef7de", 1.1);
+      }
+    }
+
+    for (const rf of this.rifts) {
+      const d = Math.hypot(this.player.x - rf.x, this.player.y - rf.y);
+      if (d < rf.r + 30 && d > 8) {
+        const pull = (1 - d / (rf.r + 30)) * 28;
+        this.player.x += ((rf.x - this.player.x) / d) * pull * dt;
+        this.player.y += ((rf.y - this.player.y) / d) * pull * dt;
+      }
+    }
+  }
+
+  spawnEnemyFromPool() {
+    const type = this.map.pool[Math.floor(Math.random() * this.map.pool.length)];
+    this.spawnEnemyTypeNearPlayer(type);
+  }
+
+  spawnEnemyTypeNearPlayer(type, forceDist = 0) {
+    const ang = Math.random() * Math.PI * 2;
+    const dist = forceDist || (190 + Math.random() * 120);
+    const x = clamp(this.player.x + Math.cos(ang) * dist, WALL_PAD, ARENA_W - WALL_PAD);
+    const y = clamp(this.player.y + Math.sin(ang) * dist * 0.72, WALL_PAD, ARENA_H - WALL_PAD);
+    return this.spawnSpecificEnemy(type, x, y);
+  }
+
+  spawnSpecificEnemy(type, x, y) {
+    const def = ENEMY_DEFS[type] ?? ENEMY_DEFS.footman;
+    const isProp = type === "barrel";
+    const scale = isProp ? 1 : (1 + this.map.id * 0.34) * this.mode.mult * (1 + this.time * 0.0028);
+    const maxHp = isProp ? 40 : Math.round(def.hp * scale);
+    const enemy = {
       type,
       name: def.name,
-      isBoss: Boolean(def.isBoss || isBossFlag),
       x,
       y,
       vx: 0,
       vy: 0,
-      facing: 1,
-      radius: def.radius,
-      hp: scaledHp,
-      maxHp: scaledHp,
-      dmg: Math.round(def.dmg * (this.difficulty === "hell" ? 1.3 : 1.0)),
-      speed: def.speed,
-      xp: def.xp,
-      jade: Math.round(def.jade * (this.difficulty === "hell" ? 1.8 : 1.0)),
-      gold: Math.round((def.gold ?? 8) * (this.difficulty === "hell" ? 1.6 : 1.0)),
-      range: def.range,
-      ranged: Boolean(def.ranged),
-      caster: Boolean(def.caster),
-      suicide: Boolean(def.suicide),
-      shieldFront: Boolean(def.shieldFront),
-      windup: def.windup,
-      cd: def.cd,
-      state: "chase",
-      stateTimer: 0.35 + Math.random() * 0.45,
+      facing: x < this.player.x ? 1 : -1,
+      radius: isProp ? 14 : def.radius,
+      hp: maxHp,
+      maxHp,
+      speed: isProp ? 0 : def.speed,
+      dmg: isProp ? 0 : Math.round(def.dmg * (1 + this.map.id * 0.22) * this.mode.mult * (1 + this.time * 0.0014)),
+      xp: def.xp ?? 0,
+      gold: def.gold ?? 0,
+      soul: def.soul ?? 0,
+      range: def.range ?? 24,
+      windup: def.windup ?? 0.6,
+      cd: def.cd ?? 1.4,
+      atkCd: 0.4 + Math.random() * 0.6,
+      state: "chase", // chase | windup | recover
+      stateTimer: 0,
       hitFlash: 0,
       burnTimer: 0,
-      burnTick: 0,
       chillTimer: 0,
       rootTimer: 0,
-      animTime: Math.random() * 2,
+      poisonTimer: 0,
+      dotTick: 0,
+      animPhase: Math.random() * 6,
       dead: false,
-      bossPhase: 1,
-      bossAttackCycle: 0,
-      targetX: x,
-      targetY: y,
+      enraged: false,
+      isElite: Boolean(def.isElite),
+      isBoss: Boolean(def.isBoss),
+      isChest: Boolean(def.isChest),
+      isBarrel: isProp,
+      ranged: Boolean(def.ranged),
+      caster: Boolean(def.caster),
+      charge: Boolean(def.charge),
+      suicide: Boolean(def.suicide),
+      shieldFront: Boolean(def.shieldFront),
+      bossTimer: 2.2,
     };
-    this.enemies.push(e);
-    if (e.isBoss) {
-      this.fx.spawn("spawn/spawn-portal", { x, y, palette: PALETTES.DEMON_VOID });
-    } else if (Math.random() < 0.35) {
-      this.fx.spawn("spawn/poof", { x, y, palette: PALETTES.SOUL_JADE });
-    }
-    return e;
+    this.enemies.push(enemy);
+    return enemy;
   }
 
-  onStageCleared() {
-    this.sfx.play("victory");
-    const hpRatio = this.player.hp / this.player.maxHp;
-    const stars = 1 + (hpRatio >= 0.5 ? 1 : 0) + (this.maxCombo >= 25 ? 1 : 0);
-
-    const sid = this.currentStage.id;
-    const prevRec = this.meta.stageStars[sid] ?? { normal: 0, hell: 0 };
-    const firstClear = prevRec[this.difficulty] === 0;
-    const bonusJade = firstClear ? this.currentStage.firstClearJade * (this.difficulty === "hell" ? 2 : 1) : 0;
-
-    prevRec[this.difficulty] = Math.max(prevRec[this.difficulty], stars);
-    this.meta.stageStars[sid] = prevRec;
-    if (sid + 2 > this.meta.unlockedStage) {
-      this.meta.unlockedStage = Math.min(STAGES.length, sid + 2);
-    }
-
-    this.runJade += bonusJade;
-    this.persistRunRecords();
-    this.setState("victory");
-    this.cb.onGameOver?.(true, {
-      ...this.getRunSummary(),
-      stars,
-      bonusJade,
-      hasNextStage: !this.isEndless && sid < STAGES.length - 1,
-    });
-  }
-
-  // ---------- Player FSM (4-Hit Combo + Magnetic Target Assist + Dash-Strike) ----------
-  updatePlayer(dt) {
-    const p = this.player;
-    p.animTime += dt;
-    p.hpTrail += (p.hp - p.hpTrail) * Math.min(1, dt * 5);
-
-    if (p.hitFlash > 0) p.hitFlash -= dt;
-    if (p.invulnTimer > 0) p.invulnTimer -= dt;
-    if (p.dashStrikeWindow > 0) p.dashStrikeWindow -= dt;
-    if (p.comboResetTimer > 0) {
-      p.comboResetTimer -= dt;
-      if (p.comboResetTimer <= 0) p.comboStep = 0;
-    }
-
-    if (p.dashCharges < DASH_CHARGES_MAX) {
-      p.dashRecharge += dt;
-      if (p.dashRecharge >= DASH_RECHARGE) {
-        p.dashRecharge = 0;
-        p.dashCharges++;
-      }
-    }
-
-    for (let i = 0; i < 3; i++) {
-      if (p.skillCd[i] > 0) p.skillCd[i] = Math.max(0, p.skillCd[i] - dt);
-    }
-
-    // Combined move input (keyboard + floating joystick)
-    let mx = this.joyVecX;
-    let my = this.joyVecY;
-    if (this.keys.has("w") || this.keys.has("arrowup")) my -= 1;
-    if (this.keys.has("s") || this.keys.has("arrowdown")) my += 1;
-    if (this.keys.has("a") || this.keys.has("arrowleft")) mx -= 1;
-    if (this.keys.has("d") || this.keys.has("arrowright")) mx += 1;
-    const mLen = Math.hypot(mx, my);
-    if (mLen > 1) {
-      mx /= mLen;
-      my /= mLen;
-    }
-
-    // Magnetic auto-aim toward closest threat
-    const nearest = this.findNearestEnemy(p.x, p.y, 128);
-    if (nearest) {
-      p.aimAngle = Math.atan2(nearest.y - p.y, nearest.x - p.x);
-    } else if (mLen > 0.1) {
-      p.aimAngle = Math.atan2(my, mx);
-    }
-
-    // Hold attack button to charge Heavy Cleave
-    if (this.attackHeld && p.fsm !== "dash" && p.fsm !== "skill" && p.fsm !== "heavy") {
-      this.attackHoldTime += dt;
-      if (this.attackHoldTime > 0.22) {
-        p.isCharging = true;
-        p.chargeTime = Math.min(1.0, p.chargeTime + dt);
-      }
-    }
-
-    // Auto-slash mode
-    if (this.autoAttack && !this.bufferedAction && !p.isCharging) {
-      const target = this.findNearestEnemy(p.x, p.y, 78);
-      if (target && (p.fsm === "idle" || p.fsm === "move")) {
-        this.queueAction("attack");
-      }
-    }
-
-    if (this.bufferTimer > 0) {
-      this.bufferTimer -= dt;
-      if (this.bufferTimer <= 0) this.bufferedAction = null;
-    }
-
-    // Priority cancel: dash (0ms!) > ultimate > skill > heavy > attack > move
-    const tryConsume = (action) => {
-      if (action === "dash") {
-        if (p.dashCharges <= 0 || p.fsm === "dash") return false;
-        this.startDash(mx, my);
-        return true;
-      }
-      if (action === "ultimate") {
-        if (p.rage < 100) return false;
-        p.rage = 0;
-        p.fsm = "skill";
-        p.fsmTimer = 0;
-        p.fsmDur = 0.45;
-        p.invulnTimer = 1.05;
-        this.bus.emit("onSkillCast", { key: "R", x: p.x, y: p.y, angle: p.aimAngle });
-        castMusouUltimate(this, p);
-        return true;
-      }
-      if (action.startsWith("skill_")) {
-        const slot = parseInt(action.split("_")[1], 10);
-        if (p.skillCd[slot] > 0) return false;
-        const skillDef = SKILL_MAP[p.skillIds[slot]];
-        if (!skillDef) return false;
-        p.skillCd[slot] = skillDef.cd;
-        p.fsm = "skill";
-        p.fsmTimer = 0;
-        p.fsmDur = 0.25;
-        p.invulnTimer = Math.max(p.invulnTimer, 0.35);
-        this.bus.emit("onSkillCast", { key: ["Q", "E", "R"][slot], x: p.x, y: p.y, angle: p.aimAngle });
-        skillDef.cast(this, p);
-        return true;
-      }
-      if (action === "heavy") {
-        this.startHeavyCleave();
-        return true;
-      }
-      if (action === "attack") {
-        if (p.fsm === "idle" || p.fsm === "move") {
-          if (p.dashStrikeWindow > 0) this.startDashStrike();
-          else this.startAttack();
-          return true;
-        }
-        if (p.fsm === "attack" && p.fsmTimer >= p.fsmDur * 0.56) {
-          this.startAttack();
-          return true;
-        }
-      }
-      return false;
-    };
-
-    if (this.bufferedAction && tryConsume(this.bufferedAction)) {
-      this.bufferedAction = null;
-      this.bufferTimer = 0;
-    }
-
-    p.fsmTimer += dt;
-    if (p.fsm === "dash") {
-      p.x += p.dashDirX * 365 * dt;
-      p.y += p.dashDirY * 290 * dt;
-      if (Math.floor(p.fsmTimer * 50) !== Math.floor((p.fsmTimer - dt) * 50)) {
-        this.afterimages.push({ x: p.x, y: p.y, facing: p.facing, life: 0.22, maxLife: 0.22 });
-      }
-      if (p.fsmTimer >= p.fsmDur) {
-        p.fsm = "idle";
-        p.fsmTimer = 0;
-      }
-    } else if (p.fsm === "dashStrike") {
-      if (p.fsmTimer < 0.1) {
-        p.x += Math.cos(p.attackAngle) * 260 * dt;
-        p.y += Math.sin(p.attackAngle) * 200 * dt;
-      }
-      if (p.hitPhase === 0 && p.fsmTimer >= 0.04) {
-        p.hitPhase = 1;
-        this.resolveMeleeSwing(0, false, true);
-      }
-      if (p.fsmTimer >= p.fsmDur) {
-        p.fsm = "idle";
-        p.fsmTimer = 0;
-      }
-    } else if (p.fsm === "attack") {
-      // Forward magnetic step-in lunge!
-      if (p.fsmTimer < 0.08) {
-        const lunge = p.comboStep === 4 ? 140 : 108;
-        p.x += Math.cos(p.attackAngle) * lunge * dt;
-        p.y += Math.sin(p.attackAngle) * (lunge * 0.78) * dt;
-      }
-      if (p.comboStep === 2) {
-        // Double-hit X slash!
-        if (p.hitPhase === 0 && p.fsmTimer >= 0.04) {
-          p.hitPhase = 1;
-          this.resolveMeleeSwing(2, false, false);
-        } else if (p.hitPhase === 1 && p.fsmTimer >= 0.11) {
-          p.hitPhase = 2;
-          this.resolveMeleeSwing(2, false, false);
-        }
-      } else if (p.hitPhase === 0 && p.fsmTimer >= 0.04) {
-        p.hitPhase = 1;
-        this.resolveMeleeSwing(p.comboStep, p.comboStep === 4, false);
-      }
-      if (p.fsmTimer >= p.fsmDur) {
-        p.fsm = "idle";
-        p.fsmTimer = 0;
-      }
-    } else if (p.fsm === "heavy") {
-      if (p.hitPhase === 0 && p.fsmTimer >= 0.06) {
-        p.hitPhase = 1;
-        this.resolveMeleeSwing(4, true, false);
-        this.fx.spawn("impacts/ground-slam", { x: p.x + Math.cos(p.attackAngle) * 28, y: p.y, palette: PALETTES.ABYSS_GOLD });
-      }
-      if (p.fsmTimer >= p.fsmDur) {
-        p.fsm = "idle";
-        p.fsmTimer = 0;
-      }
-    } else if (p.fsm === "skill") {
-      if (p.fsmTimer >= p.fsmDur) {
-        p.fsm = "idle";
-        p.fsmTimer = 0;
-      }
-    } else {
-      const sp = p.isCharging ? 0.55 : 1.0;
-      p.x += mx * p.stats.moveSpeed * sp * dt;
-      p.y += my * p.stats.moveSpeed * sp * dt;
-      if (mLen > 0.08) {
-        p.facing = Math.abs(mx) > 0.05 ? Math.sign(mx) : p.facing;
-        p.fsm = "move";
-      } else {
-        p.fsm = "idle";
-      }
-    }
-
-    p.x = clamp(p.x, ARENA_WALL + 14, ARENA_W - ARENA_WALL - 14);
-    p.y = clamp(p.y, ARENA_WALL + 20, ARENA_H - ARENA_WALL - 10);
-
-    this.updateCape(dt, -mx * 45, -my * 20);
-  }
-
-  startDash(mx, my) {
-    const p = this.player;
-    p.dashCharges--;
-    const dx = Math.hypot(mx, my) > 0.1 ? mx : Math.cos(p.aimAngle);
-    const dy = Math.hypot(mx, my) > 0.1 ? my : Math.sin(p.aimAngle);
-    p.dashDirX = dx;
-    p.dashDirY = dy;
-    p.facing = dx >= 0 ? 1 : -1;
-    p.fsm = "dash";
-    p.fsmTimer = 0;
-    p.fsmDur = 0.18;
-    p.invulnTimer = 0.3;
-    p.dashStrikeWindow = 0.32;
-    p.isCharging = false;
-    p.chargeTime = 0;
-
-    const nearThreat =
-      this.enemies.some((e) => !e.dead && e.state === "windup" && dist(e.x, e.y, p.x, p.y) < e.range + 52) ||
-      this.enemyProjectiles.some((pr) => dist(pr.x, pr.y, p.x, p.y) < 42);
-
-    this.sfx.play("dash");
-    this.bus.emit("onDodge", { x: p.x, y: p.y });
-
-    if (nearThreat) {
-      this.sfx.play("parry");
-      this.slowMoTimer = 0.65;
-      this.flashTimer = 0.1;
-      this.punchZoom(1.06, 0.28);
-      this.addShake(4.8, 0.2);
-      p.guaranteedCrit = true;
-      this.addRage(22);
-      this.fx.spawn("impacts/parry", { x: p.x, y: p.y - 16, palette: PALETTES.ABYSS_GOLD });
-      this.fx.spawn("impacts/impact-frame", { x: p.x, y: p.y });
-      this.spawnText(p.x, p.y - 42, "瞬闪!", "#ffd95c", 1.35);
-      this.bus.emit("onPerfectDodge", { x: p.x, y: p.y });
-
-      if (this.hasSynergy("thunder_shadow")) {
-        this.fx.spawn("melee/thrust", { x: p.x, y: p.y, flip: Math.cos(p.aimAngle) < 0, palette: PALETTES.SOUL_JADE });
-        this.applyAoeDamage(p.x + Math.cos(p.aimAngle) * 44, p.y + Math.sin(p.aimAngle) * 32, 74, p.stats.atk * 2.2, { knock: 64, breakShield: true });
-      }
-    }
-  }
-
-  startDashStrike() {
-    const p = this.player;
-    p.dashStrikeWindow = 0;
-    p.attackAngle = p.aimAngle;
-    p.facing = Math.cos(p.attackAngle) >= 0 ? 1 : -1;
-    p.fsm = "dashStrike";
-    p.fsmTimer = 0;
-    p.fsmDur = 0.24;
-    p.hitPhase = 0;
-    this.sfx.play("slash3");
-    this.punchZoom(1.04, 0.16);
-    this.fx.spawn("melee/thrust", { x: p.x, y: p.y, flip: p.facing < 0, palette: PALETTES.ABYSS_GOLD });
-    this.spawnText(p.x, p.y - 40, "疾刺!", "#ffd95c", 1.05);
-  }
-
-  startAttack() {
-    const p = this.player;
-    p.comboStep = (p.comboStep % 4) + 1;
-    p.comboResetTimer = 0.95;
-    p.attackAngle = p.aimAngle;
-    p.facing = Math.cos(p.attackAngle) >= 0 ? 1 : -1;
-    p.fsm = "attack";
-    p.fsmTimer = 0;
-    p.hitPhase = 0;
-    const baseDurs = [0, 0.17, 0.21, 0.24, 0.33];
-    p.fsmDur = baseDurs[p.comboStep] / p.stats.atkSpeed;
-
-    const flip = p.facing < 0;
-    if (p.comboStep === 1) {
-      this.sfx.play("slash1");
-      this.fx.spawn("melee/sword-slash", { x: p.x, y: p.y, flip, palette: PALETTES.CRIMSON_BLADE });
-    } else if (p.comboStep === 2) {
-      this.sfx.play("slash2");
-      this.fx.spawn("melee/double-slash", { x: p.x, y: p.y, flip, palette: PALETTES.CRIMSON_BLADE });
-    } else if (p.comboStep === 3) {
-      this.sfx.play("slash3");
-      this.fx.spawn("melee/spin-slash", { x: p.x, y: p.y, flip, palette: PALETTES.ABYSS_GOLD });
-    } else {
-      this.sfx.play("heavyCleave");
-      this.punchZoom(1.045, 0.2);
-      this.fx.spawn("melee/heavy-cleave", { x: p.x, y: p.y, flip, palette: PALETTES.ABYSS_GOLD });
-      this.fx.spawn("impacts/ground-slam", { x: p.x + p.facing * 26, y: p.y, palette: PALETTES.CRIMSON_BLADE });
-      this.addDecal("crack", p.x + p.facing * 24, p.y, 34);
-    }
-  }
-
-  startHeavyCleave() {
-    const p = this.player;
-    p.attackAngle = p.aimAngle;
-    p.facing = Math.cos(p.attackAngle) >= 0 ? 1 : -1;
-    p.fsm = "heavy";
-    p.fsmTimer = 0;
-    p.fsmDur = 0.34;
-    p.hitPhase = 0;
-    p.isCharging = false;
-    p.chargeTime = 0;
-    this.sfx.play("heavyCleave");
-    this.punchZoom(1.055, 0.24);
-    this.fx.spawn("melee/heavy-cleave", { x: p.x, y: p.y, flip: p.facing < 0, palette: PALETTES.ABYSS_GOLD });
-    this.addDecal("crack", p.x + p.facing * 28, p.y, 40);
-  }
-
-  resolveMeleeSwing(comboStep, isHeavy, isDashStrike) {
-    const p = this.player;
-    const angle = p.attackAngle;
-    const range = isHeavy ? 96 : isDashStrike ? 92 : comboStep === 3 ? 88 : 74;
-    const arc = isHeavy ? Math.PI * 1.2 : comboStep === 3 ? Math.PI * 2 : Math.PI * 0.95;
-    const dmgMult = isDashStrike ? 1.65 : isHeavy ? 2.25 : comboStep === 3 ? 1.45 : comboStep === 2 ? 0.85 : 1.05;
-
-    this.bus.emit("onAttack", { combo: comboStep, x: p.x, y: p.y, angle, heavy: isHeavy });
-
-    let hitAny = false;
+  updateSpatialGrid() {
+    this.grid.clear();
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
-      if (e.dead) continue;
-      const dx = e.x - p.x;
-      const dy = (e.y - p.y) * 1.15;
-      if (Math.hypot(dx, dy) > range + e.radius) continue;
-
-      if (arc < Math.PI * 1.9) {
-        const ea = Math.atan2(e.y - p.y, e.x - p.x);
-        let diff = Math.abs(ea - angle);
-        if (diff > Math.PI) diff = Math.PI * 2 - diff;
-        if (diff > arc / 2) continue;
-      }
-
-      if (e.shieldFront && !isHeavy && !isDashStrike && comboStep < 3) {
-        if (Math.sign(p.x - e.x) === e.facing) {
-          this.fx.spawn("impacts/shield-block", { x: e.x, y: e.y, flip: e.facing < 0, palette: PALETTES.ABYSS_GOLD });
-          this.sfx.play("parry");
-          this.spawnText(e.x, e.y - 32, "格挡", "#9ee3ff", 0.95);
-          this.damageEnemy(e, p.stats.atk * 0.35, { knock: 20, noCrit: true });
-          hitAny = true;
-          continue;
-        }
-      }
-
-      this.damageEnemy(e, p.stats.atk * dmgMult, {
-        knock: isHeavy ? 96 : comboStep === 3 ? 72 : 44,
-        heavy: isHeavy,
-        critBonus: isHeavy ? 0.3 : 0,
-      });
-      hitAny = true;
-    }
-
-    if (hitAny) {
-      if (isHeavy) {
-        this.hitstopTimer = Math.max(this.hitstopTimer, 0.055);
-        this.addShake(4.8, 0.2);
-      } else if (comboStep === 3 || isDashStrike) {
-        this.hitstopTimer = Math.max(this.hitstopTimer, 0.038);
-        this.addShake(2.8, 0.14);
-      } else {
-        this.hitstopTimer = Math.max(this.hitstopTimer, 0.025);
-      }
+      if (!e.dead) this.grid.insert(e);
     }
   }
 
-  // ---------- Damage, Kills & Synergies ----------
-  damageEnemy(e, rawDmg, opts = {}) {
-    if (!e || e.dead) return;
-    const p = this.player;
-    const isCrit =
-      !opts.noCrit &&
-      (p.guaranteedCrit || Math.random() < p.stats.critChance + (opts.critBonus ?? 0));
-    if (p.guaranteedCrit && isCrit) p.guaranteedCrit = false;
-
-    let dmg = rawDmg * (isCrit ? p.stats.critMult : 1.0);
-    if (e.chillTimer > 0 && p.stats.chillBonusDmg > 0) dmg *= 1 + p.stats.chillBonusDmg;
-    dmg = Math.max(1, Math.round(dmg));
-
-    e.hp -= dmg;
-    e.hitFlash = 0.09;
-    if (opts.burn) e.burnTimer = Math.max(e.burnTimer, 3.5);
-    if (opts.chill) e.chillTimer = Math.max(e.chillTimer, opts.chill);
-    if (opts.root) e.rootTimer = Math.max(e.rootTimer, opts.root);
-
-    if (opts.knock) {
-      const a = Math.atan2(e.y - p.y, e.x - p.x);
-      const resist = e.isBoss ? 0.16 : 1.0;
-      e.vx += Math.cos(a) * opts.knock * resist;
-      e.vy += Math.sin(a) * opts.knock * resist * 0.78;
-    }
-
-    this.comboCount++;
-    this.maxCombo = Math.max(this.maxCombo, this.comboCount);
-    this.comboTimer = 2.8;
-    this.addRage(isCrit ? 4.5 : 2.2);
-
-    if (isCrit) {
-      this.critCount++;
-      this.sfx.play("crit");
-      this.punchZoom(1.03, 0.12);
-      this.fx.spawn("impacts/crit-hit", { x: e.x, y: e.y - 12, palette: PALETTES.ABYSS_GOLD });
-      this.spawnText(e.x, e.y - (e.isBoss ? 54 : 34), `${dmg}!`, "#ffd95c", 1.32);
-      this.hitstopTimer = Math.max(this.hitstopTimer, 0.036);
-      this.bus.emit("onCrit", { enemy: e, x: e.x, y: e.y, now: this.worldTime });
-
-      if (this.hasSynergy("thunder_fire")) {
-        this.fx.spawn("holy/smite", { x: e.x, y: e.y, palette: PALETTES.ABYSS_GOLD });
-        e.hp -= Math.round(p.stats.atk * 0.9);
-      }
-    } else {
-      this.sfx.play("hit");
-      this.fx.spawn("impacts/hit-spark", {
-        x: e.x,
-        y: e.y - 12,
-        flip: p.x > e.x,
-        palette: PALETTES.CRIMSON_BLADE,
-      });
-      this.spawnText(
-        e.x,
-        e.y - (e.isBoss ? 48 : 30),
-        `${dmg}`,
-        e.chillTimer > 0 ? "#9ee3ff" : "#fff4e0",
-        1.0
-      );
-    }
-
-    if (this.hasSynergy("melt_blast") && e.burnTimer > 0 && e.chillTimer > 0 && !e._meltCd) {
-      e._meltCd = 1.1;
-      this.fx.spawn("explosions/plasma-explosion", { x: e.x, y: e.y });
-      this.sfx.play("explosion");
-      this.spawnText(e.x, e.y - 42, "融爆!", "#7ef7de", 1.2);
-      this.applyAoeDamage(e.x, e.y, 74, p.stats.atk * 1.4, { noCrit: true, knock: 48 });
-    }
-
-    this.bus.emit("onHit", { enemy: e, x: e.x, y: e.y, dmg, isCrit, now: this.worldTime });
-
-    if (e.hp <= 0 && !e.dead) this.killEnemy(e);
-  }
-
-  applyAoeDamage(x, y, radius, dmg, opts = {}) {
-    for (let i = 0; i < this.enemies.length; i++) {
-      const e = this.enemies[i];
-      if (e.dead) continue;
-      if (dist(x, y, e.x, e.y) <= radius + e.radius) this.damageEnemy(e, dmg, opts);
-    }
-  }
-
-  killEnemy(e) {
-    e.dead = true;
-    this.waveKills++;
-    this.totalRunKills++;
-    this.addRage(e.isBoss ? 40 : 4);
-
-    if (e.isBoss) {
-      this.hitstopTimer = 0.14;
-      this.flashTimer = 0.16;
-      this.punchZoom(1.09, 0.45);
-      this.addShake(8, 0.55);
-      this.fx.spawn("impacts/impact-frame", { x: e.x, y: e.y });
-      this.fx.spawn("explosions/big-explosion", { x: e.x, y: e.y, palette: PALETTES.ABYSS_GOLD });
-      this.sfx.play("explosion");
-    } else if (e.suicide) {
-      this.fx.spawn("explosions/small-explosion", { x: e.x, y: e.y });
-      this.sfx.play("explosion");
-    } else {
-      this.fx.spawn("spawn/poof", { x: e.x, y: e.y, palette: PALETTES.SOUL_JADE });
-    }
-
-    this.drops.push({ kind: "xp", x: e.x, y: e.y, value: e.xp, bob: Math.random() * 6 });
-    this.runGold += e.gold ?? 6;
-    const jadeDrop = Math.max(1, Math.round(e.jade * this.player.stats.jadeMult));
-    if (e.isBoss || Math.random() < 0.55) {
-      this.drops.push({
-        kind: "jade",
-        x: e.x + (Math.random() - 0.5) * 14,
-        y: e.y + (Math.random() - 0.5) * 10,
-        value: jadeDrop,
-        bob: Math.random() * 6,
-      });
-    }
-    if (e.isBoss || Math.random() < 0.1) {
-      this.drops.push({
-        kind: "heal",
-        x: e.x + (Math.random() - 0.5) * 12,
-        y: e.y + (Math.random() - 0.5) * 10,
-        value: e.isBoss ? 55 : 26,
-        bob: Math.random() * 6,
-      });
-    }
-
-    this.bus.emit("onKill", { enemy: e, x: e.x, y: e.y });
-
-    if (this.hasSynergy("frost_grave")) {
-      this.fx.spawn("shadow/grasping-hands", { x: e.x, y: e.y, palette: PALETTES.FROST_STEEL });
-      for (const other of this.enemies) {
-        if (!other.dead && dist(e.x, e.y, other.x, other.y) < 76) {
-          other.rootTimer = Math.max(other.rootTimer, 1.3);
-        }
-      }
-    }
-  }
-
-  triggerChainLightning(startEnemy, maxJumps, dmg, sx, sy) {
-    const visited = new Set([startEnemy.id]);
-    let cur = startEnemy;
-    let prevX = sx;
-    let prevY = sy - 14;
-    this.fx.spawn("lightning/chain-lightning", {
-      x: this.player.x,
-      y: this.player.y,
-      flip: cur.x < this.player.x,
-    });
-    for (let j = 0; j < maxJumps; j++) {
-      this.lightningArcs.push({ x1: prevX, y1: prevY, x2: cur.x, y2: cur.y - 12, life: 0.22 });
-      this.damageEnemy(cur, dmg, { knock: 12, noCrit: true });
-      prevX = cur.x;
-      prevY = cur.y - 12;
-      let next = null;
-      let bestD = 135;
-      for (const other of this.enemies) {
-        if (other.dead || visited.has(other.id)) continue;
-        const d = dist(cur.x, cur.y, other.x, other.y);
-        if (d < bestD) {
-          bestD = d;
-          next = other;
-        }
-      }
-      if (!next) break;
-      visited.add(next.id);
-      cur = next;
-    }
-  }
-
-  damagePlayer(rawDmg) {
-    const p = this.player;
-    if (p.invulnTimer > 0 || p.fsm === "dead") return;
-    const dmg = Math.max(1, Math.round(rawDmg));
-    p.hp = Math.max(0, p.hp - dmg);
-    p.hitFlash = 0.16;
-    p.invulnTimer = 0.65;
-    this.comboCount = 0;
-    this.addRage(8);
-    this.sfx.play("playerHit");
-    this.addShake(4.2, 0.2);
-    this.spawnText(p.x, p.y - 40, `-${dmg}`, "#ff5e6c", 1.18);
-    this.bus.emit("onDamageTaken", { dmg, x: p.x, y: p.y });
-
-    if (p.hp <= 0) {
-      p.fsm = "dead";
-      this.sfx.play("defeat");
-      this.persistRunRecords();
-      this.setState("gameover");
-      this.cb.onGameOver?.(false, this.getRunSummary());
-    }
-  }
-
-  persistRunRecords() {
-    this.meta.jade += this.runJade;
-    this.meta.gold += this.runGold;
-    this.meta.totalKills += this.totalRunKills;
-    if (this.totalRunKills > this.meta.bestKills) this.meta.bestKills = this.totalRunKills;
-    saveMeta(this.meta);
-  }
-
-  getRunSummary() {
-    return {
-      stageId: this.currentStage.id,
-      stageName: this.currentStage.name,
-      difficulty: this.difficulty,
-      wave: this.waveIdx + 1,
-      kills: this.totalRunKills,
-      maxCombo: this.maxCombo,
-      crits: this.critCount,
-      jadeEarned: this.runJade,
-      goldEarned: this.runGold,
-      level: this.player.level,
-      blessings: Object.entries(this.ownedBlessings).map(([id, lv]) => ({
-        def: BLESSING_MAP[id],
-        lv,
-      })),
-      synergies: this.activeSynergies,
-    };
-  }
-
-  // ---------- Enemy & 6-Boss AI ----------
   updateEnemies(dt) {
     const p = this.player;
-    let activeAttackers = 0;
-    for (let i = 0; i < this.enemies.length; i++) {
-      if (this.enemies[i].state === "windup") activeAttackers++;
-    }
-
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       if (e.dead) {
         this.enemies.splice(i, 1);
         continue;
       }
-      e.animTime += dt;
-      if (e.hitFlash > 0) e.hitFlash -= dt;
-      if (e._meltCd > 0) e._meltCd = Math.max(0, e._meltCd - dt);
+      if (e.isBarrel || e.isChest) continue;
+
+      e.animPhase += dt * (e.chillTimer > 0 ? 3 : 6);
+      if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
+      if (e.burnTimer > 0) e.burnTimer = Math.max(0, e.burnTimer - dt);
       if (e.chillTimer > 0) e.chillTimer = Math.max(0, e.chillTimer - dt);
       if (e.rootTimer > 0) e.rootTimer = Math.max(0, e.rootTimer - dt);
+      if (e.poisonTimer > 0) e.poisonTimer = Math.max(0, e.poisonTimer - dt);
 
-      if (e.burnTimer > 0) {
-        e.burnTimer -= dt;
-        e.burnTick += dt;
-        if (e.burnTick >= 0.5) {
-          e.burnTick = 0;
-          const bDmg = Math.max(4, Math.round((p.stats.burnDps || 10) * 0.5));
-          e.hp -= bDmg;
-          this.spawnText(e.x, e.y - 26, `${bDmg}`, "#ff8d33", 0.85);
-          if (e.hp <= 0) {
-            this.killEnemy(e);
-            continue;
-          }
+      // DoTs (burn / poison)
+      if (e.burnTimer > 0 || e.poisonTimer > 0) {
+        e.dotTick -= dt;
+        if (e.dotTick <= 0) {
+          e.dotTick = 0.5;
+          if (e.burnTimer > 0) this.damageEnemy(e, 8 + p.stats.burnDps * 0.5, { isDot: true, color: "#ff8d33" });
+          if (e.poisonTimer > 0 && !e.dead) this.damageEnemy(e, 7 + p.stats.poisonDps * 0.5, { isDot: true, color: "#8ce043" });
+          if (e.dead) continue;
         }
       }
 
-      e.x += e.vx * dt;
-      e.y += e.vy * dt;
-      e.vx *= Math.pow(0.002, dt);
-      e.vy *= Math.pow(0.002, dt);
-
-      // Soft separation
-      for (let j = i - 1; j >= 0; j--) {
-        const o = this.enemies[j];
-        if (o.dead) continue;
-        const dx = e.x - o.x;
-        const dy = e.y - o.y;
-        const minD = e.radius + o.radius;
-        const d2 = dx * dx + dy * dy;
-        if (d2 > 0.01 && d2 < minD * minD) {
-          const d = Math.sqrt(d2);
-          const push = (minD - d) * 2.4 * dt;
-          e.x += (dx / d) * push;
-          e.y += (dy / d) * push;
-          o.x -= (dx / d) * push;
-          o.y -= (dy / d) * push;
-        }
-      }
-
-      const dToP = dist(e.x, e.y, p.x, p.y);
-      const speedMod = (e.chillTimer > 0 ? 0.52 : 1.0) * (e.rootTimer > 0 ? 0.05 : 1.0);
-
-      if (e.isBoss && e.hp <= e.maxHp * 0.5 && e.bossPhase === 1) {
-        e.bossPhase = 2;
+      // Boss phase 2 enrage (<30% HP)
+      if (e.isBoss && !e.enraged && e.hp < e.maxHp * 0.3) {
+        e.enraged = true;
+        e.speed *= 1.25;
+        e.cd *= 0.78;
         this.sfx.play("bossRoar");
-        this.punchZoom(1.06, 0.28);
-        this.addShake(5.5, 0.32);
-        this.fx.spawn("arcane/mana-burst", { x: e.x, y: e.y, palette: PALETTES.DEMON_VOID });
-        this.spawnText(e.x, e.y - 60, "狂暴!", "#ff5e6c", 1.38);
+        this.fx.spawn("shadow/dark-explosion", { x: e.x, y: e.y, palette: PALETTES.DEMON_VOID });
+        this.cb.onToast?.("首领狂暴!", `${e.name} 进入第二形态!`);
+      }
+
+      const dx = p.x - e.x;
+      const dy = p.y - e.y;
+      const d = Math.hypot(dx, dy) || 1;
+      e.facing = dx >= 0 ? 1 : -1;
+
+      if (e.atkCd > 0) e.atkCd -= dt;
+      const spdMult = (e.chillTimer > 0 ? 0.52 : 1) * (e.rootTimer > 0 ? 0 : 1);
+
+      // Boss special patterns
+      if (e.isBoss) {
+        e.bossTimer -= dt;
+        if (e.bossTimer <= 0) {
+          e.bossTimer = e.enraged ? 2.5 : 3.6;
+          this.performBossSpecial(e);
+        }
       }
 
       if (e.state === "chase") {
-        e.facing = p.x >= e.x ? 1 : -1;
-        e.stateTimer -= dt;
-        const desiredRange = e.ranged || e.caster ? e.range * 0.78 : e.range * 0.85;
-        if (dToP > desiredRange) {
-          const a = Math.atan2(p.y - e.y, p.x - e.x);
-          e.x += Math.cos(a) * e.speed * speedMod * dt;
-          e.y += Math.sin(a) * e.speed * speedMod * dt;
-        }
-
-        const canAttack = e.isBoss || activeAttackers < MAX_CONCURRENT_ATTACKERS;
-        if (dToP <= e.range + 14 && e.stateTimer <= 0 && canAttack) {
+        if (d <= e.range && e.atkCd <= 0) {
           e.state = "windup";
-          e.stateTimer = e.windup * (e.bossPhase === 2 ? 0.8 : 1.0);
-          e.targetX = p.x;
-          e.targetY = p.y;
-          if (!e.isBoss) activeAttackers++;
-
-          if (e.isBoss) {
-            e.bossAttackCycle = (e.bossAttackCycle + 1) % 3;
-            const r = e.type === "zhangjiao" || e.type === "zhouyu" ? 58 : e.bossAttackCycle === 1 ? 82 : 66;
+          e.stateTimer = e.windup;
+          if (e.charge) {
             this.telegraphs.push({
-              x: e.type === "zhangjiao" || e.type === "zhouyu" ? p.x : e.x,
-              y: e.type === "zhangjiao" || e.type === "zhouyu" ? p.y : e.y,
-              rx: r,
-              ry: r * 0.65,
-              life: e.stateTimer,
-              maxLife: e.stateTimer,
-            });
-          } else if (e.suicide) {
-            this.telegraphs.push({ x: e.x, y: e.y, rx: 56, ry: 38, life: e.stateTimer, maxLife: e.stateTimer });
-          } else if (!e.ranged && !e.caster) {
-            const ang = Math.atan2(p.y - e.y, p.x - e.x);
-            this.telegraphs.push({
-              x: e.x + Math.cos(ang) * 18,
-              y: e.y + Math.sin(ang) * 12,
-              rx: 26,
-              ry: 18,
-              life: e.stateTimer,
-              maxLife: e.stateTimer,
+              x: p.x, y: p.y, radius: 24, timer: e.windup, maxTimer: e.windup, dmg: e.dmg, kind: "charge",
+              owner: e, startX: e.x, startY: e.y,
             });
           }
+        } else {
+          // Move toward player (archers kite slightly if too close)
+          let move = 1;
+          if ((e.ranged || e.caster) && d < 92) move = -0.5;
+          e.vx = (dx / d) * e.speed * spdMult * move;
+          e.vy = (dy / d) * e.speed * spdMult * move;
         }
       } else if (e.state === "windup") {
+        e.vx *= 0.7;
+        e.vy *= 0.7;
         e.stateTimer -= dt;
         if (e.stateTimer <= 0) {
-          this.executeEnemyAttack(e);
-          e.state = "recover";
-          e.stateTimer = e.cd * (e.bossPhase === 2 ? 0.78 : 1.0);
+          this.executeEnemyAttack(e, dx, dy, d);
+          e.state = "chase";
+          e.atkCd = e.cd;
         }
-      } else {
-        e.stateTimer -= dt;
-        if (e.stateTimer <= 0) e.state = "chase";
       }
 
-      e.x = clamp(e.x, ARENA_WALL + e.radius, ARENA_W - ARENA_WALL - e.radius);
-      e.y = clamp(e.y, ARENA_WALL + e.radius, ARENA_H - ARENA_WALL - e.radius);
+      // Spatial-Hash separation
+      let sx = 0;
+      let sy = 0;
+      const near = this.grid.query(e.x, e.y, e.radius * 2 + 8, this._queryBuf);
+      for (let j = 0; j < near.length; j++) {
+        const o = near[j];
+        if (o === e || o.dead || o.isBarrel || o.isChest) continue;
+        const ox = e.x - o.x;
+        const oy = e.y - o.y;
+        const od2 = ox * ox + oy * oy;
+        const minR = e.radius + o.radius - 2;
+        if (od2 > 0.01 && od2 < minR * minR) {
+          const od = Math.sqrt(od2);
+          const push = (minR - od) * 3.5;
+          sx += (ox / od) * push;
+          sy += (oy / od) * push;
+        }
+      }
+
+      e.x = clamp(e.x + (e.vx + sx) * dt, WALL_PAD, ARENA_W - WALL_PAD);
+      e.y = clamp(e.y + (e.vy + sy) * dt, WALL_PAD, ARENA_H - WALL_PAD);
+
+      // Gentle contact damage
+      if (!e.ranged && !e.caster && d < p.radius + e.radius - 2) {
+        this.damagePlayer(e.dmg * 0.7, e);
+      }
     }
   }
 
-  executeEnemyAttack(e) {
-    const p = this.player;
-    if (e.dead) return;
-
-    if (e.isBoss) {
-      if (e.type === "huaxiong" || e.type === "yanliang") {
-        if (e.bossAttackCycle === 1) {
-          this.fx.spawn("impacts/ground-slam", { x: e.x, y: e.y, palette: e.type === "yanliang" ? PALETTES.FROST_STEEL : PALETTES.CRIMSON_BLADE });
-          this.sfx.play("explosion");
-          this.addShake(5.5, 0.25);
-          if (dist(e.x, e.y, p.x, p.y) < 88) this.damagePlayer(e.dmg * 1.15);
-        } else {
-          this.fx.spawn(e.type === "yanliang" ? "melee/heavy-cleave" : "melee/hammer-smash", {
-            x: e.x,
-            y: e.y,
-            flip: p.x < e.x,
-            palette: e.type === "yanliang" ? PALETTES.FROST_STEEL : PALETTES.ABYSS_GOLD,
-          });
-          this.sfx.play("heavyCleave");
-          if (dist(e.x, e.y, p.x, p.y) < 78) this.damagePlayer(e.dmg);
-        }
-      } else if (e.type === "xurong") {
-        if (e.bossAttackCycle === 1) {
-          this.fx.spawn("fire/fire-ring", { x: e.x, y: e.y, palette: PALETTES.CRIMSON_BLADE, reach: 92 });
-          this.sfx.play("fire");
-          if (dist(e.x, e.y, p.x, p.y) < 92) this.damagePlayer(e.dmg * 1.1);
-        } else {
-          this.fx.spawn("fire/flame-pillar", { x: e.targetX, y: e.targetY, palette: PALETTES.CRIMSON_BLADE });
-          this.sfx.play("explosion");
-          if (dist(e.targetX, e.targetY, p.x, p.y) < 58) this.damagePlayer(e.dmg);
-        }
-      } else if (e.type === "zhangjiao") {
-        this.fx.spawn("lightning/lightning-strike", { x: e.targetX, y: e.targetY, palette: PALETTES.THUNDER_GOLD });
-        this.sfx.play("lightning");
-        if (dist(e.targetX, e.targetY, p.x, p.y) < 58) this.damagePlayer(e.dmg);
-        if (e.bossAttackCycle === 2) {
-          this.fx.spawn("arcane/star-fall", { x: p.x, y: p.y, palette: PALETTES.SOUL_JADE });
-          if (this.enemies.length < 22) this.spawnEnemy("footman", 1.1);
-        }
-      } else if (e.type === "zhouyu") {
-        if (e.bossAttackCycle === 1) {
-          this.fx.spawn("fire/fire-tornado", { x: e.targetX, y: e.targetY, palette: PALETTES.CRIMSON_BLADE, maxLife: 2.0 });
-          this.sfx.play("fire");
-          if (dist(e.targetX, e.targetY, p.x, p.y) < 62) this.damagePlayer(e.dmg);
-        } else {
-          this.fx.spawn("fire/meteor", { x: e.targetX, y: e.targetY, palette: PALETTES.CRIMSON_BLADE });
-          this.delayedTasks.push({
-            t: 0.34,
-            fn: () => {
-              this.sfx.play("explosion");
-              if (dist(e.targetX, e.targetY, this.player.x, this.player.y) < 72) this.damagePlayer(e.dmg * 1.15);
-            },
-          });
-        }
-      } else if (e.type === "lubu") {
-        if (e.bossAttackCycle === 0) {
-          this.fx.spawn("melee/heavy-cleave", { x: e.x, y: e.y, flip: p.x < e.x, palette: PALETTES.DEMON_VOID });
-          this.sfx.play("heavyCleave");
-          if (dist(e.x, e.y, p.x, p.y) < 82) this.damagePlayer(e.dmg);
-        } else if (e.bossAttackCycle === 1) {
-          this.fx.spawn("melee/spin-slash", { x: e.x, y: e.y, palette: PALETTES.DEMON_VOID });
-          this.sfx.play("slash3");
-          if (dist(e.x, e.y, p.x, p.y) < 94) this.damagePlayer(e.dmg * 1.1);
-        } else {
-          this.fx.spawn("fire/meteor", { x: e.targetX, y: e.targetY, palette: PALETTES.DEMON_VOID });
-          this.delayedTasks.push({
-            t: 0.34,
-            fn: () => {
-              this.sfx.play("explosion");
-              this.addShake(5.5, 0.25);
-              if (dist(e.targetX, e.targetY, this.player.x, this.player.y) < 76) this.damagePlayer(e.dmg * 1.25);
-            },
-          });
-        }
-      }
-      return;
-    }
-
+  executeEnemyAttack(e, dx, dy, d) {
     if (e.suicide) {
-      this.fx.spawn("explosions/small-explosion", { x: e.x, y: e.y });
+      this.fx.spawn("explosions/small-explosion", { x: e.x, y: e.y, palette: PALETTES.CRIMSON_BLADE });
       this.sfx.play("explosion");
-      this.addShake(4, 0.18);
-      if (dist(e.x, e.y, p.x, p.y) < 58) this.damagePlayer(e.dmg);
+      if (d < 54) this.damagePlayer(e.dmg, e);
       e.dead = true;
-      this.waveKills++;
       return;
     }
-
-    if (e.ranged) {
-      const a = Math.atan2(p.y - e.y, p.x - e.x);
-      this.enemyProjectiles.push({
-        x: e.x,
-        y: e.y - 12,
-        vx: Math.cos(a) * 165,
-        vy: Math.sin(a) * 165,
-        dmg: e.dmg,
-        radius: 6,
-        life: 2.2,
-        color: "#ffd98c",
-        kind: "arrow",
+    if (e.ranged || e.caster) {
+      const ang = Math.atan2(dy, dx);
+      this.enemyProjs.push({
+        x: e.x, y: e.y - 8, vx: Math.cos(ang) * (e.caster ? 135 : 175), vy: Math.sin(ang) * (e.caster ? 135 : 175),
+        radius: e.caster ? 8 : 5, dmg: e.dmg, life: 2.8, caster: e.caster,
       });
       return;
     }
-
-    if (e.caster) {
-      const a = Math.atan2(p.y - e.y, p.x - e.x);
-      for (const spread of [-0.18, 0.18]) {
-        this.enemyProjectiles.push({
-          x: e.x,
-          y: e.y - 14,
-          vx: Math.cos(a + spread) * 112,
-          vy: Math.sin(a + spread) * 112,
-          dmg: e.dmg,
-          radius: 7,
-          life: 2.5,
-          color: "#7ef7de",
-          kind: "orb",
-        });
-      }
+    if (e.charge) {
+      const ang = Math.atan2(dy, dx);
+      e.x = clamp(e.x + Math.cos(ang) * 76, WALL_PAD, ARENA_W - WALL_PAD);
+      e.y = clamp(e.y + Math.sin(ang) * 58, WALL_PAD, ARENA_H - WALL_PAD);
+      if (distSq(e.x, e.y, this.player.x, this.player.y) < 36 * 36) this.damagePlayer(e.dmg, e);
       return;
     }
-
-    if (e.type === "ghoul") {
-      this.fx.spawn("melee/claw-swipe", { x: e.x, y: e.y, flip: p.x < e.x, palette: PALETTES.CRIMSON_BLADE });
-    } else if (e.type === "reaper") {
-      this.fx.spawn("melee/scythe-reap", { x: e.x, y: e.y, flip: p.x < e.x, palette: PALETTES.SOUL_JADE });
+    if (d < e.range + 22) {
+      this.damagePlayer(e.dmg, e);
     }
-    if (dist(e.x, e.y, p.x, p.y) <= e.range + p.radius + 8) this.damagePlayer(e.dmg);
   }
 
-  // ---------- Hazards, Projectiles, Orbits, Drops ----------
-  updateHazards(dt) {
-    for (let i = this.hazards.length - 1; i >= 0; i--) {
-      const h = this.hazards[i];
-      h.age += dt;
-      h.tick += dt;
-      h.x = clamp(h.x + h.vx * dt, ARENA_WALL + 16, ARENA_W - ARENA_WALL - 16);
-      h.y = clamp(h.y + h.vy * dt, ARENA_WALL + 16, ARENA_H - ARENA_WALL - 16);
-      if (h.age >= h.life) {
-        h._dead = true;
-        this.hazards.splice(i, 1);
-        continue;
-      }
-      if (h.pull) {
-        for (const e of this.enemies) {
-          if (e.dead) continue;
-          const d = dist(h.x, h.y, e.x, e.y);
-          if (d > 6 && d < h.radius * 1.4) {
-            const strength = (e.isBoss ? h.pull * 0.2 : h.pull) * dt;
-            e.x += ((h.x - e.x) / d) * strength;
-            e.y += ((h.y - e.y) / d) * strength;
-          }
-        }
-      }
-      if (h.tick >= 0.34) {
-        h.tick = 0;
-        this.applyAoeDamage(h.x, h.y, h.radius, h.dmg, {
-          burn: h.burn,
-          chill: h.chill,
-          noCrit: true,
+  performBossSpecial(b) {
+    const p = this.player;
+    const roll = Math.random();
+    if (roll < 0.36) {
+      // Targeted slam telegraph ring
+      this.telegraphs.push({ x: p.x, y: p.y, radius: 54, timer: 0.95, maxTimer: 0.95, dmg: b.dmg * 1.25, kind: "boss_slam" });
+    } else if (roll < 0.7) {
+      // Radial bullet ring
+      const n = b.enraged ? 12 : 8;
+      for (let i = 0; i < n; i++) {
+        const a = (i * Math.PI * 2) / n + this.time;
+        this.enemyProjs.push({
+          x: b.x, y: b.y - 12, vx: Math.cos(a) * 125, vy: Math.sin(a) * 125,
+          radius: 7, dmg: Math.round(b.dmg * 0.75), life: 3.0, caster: true,
         });
       }
-    }
-  }
-
-  updateProjectiles(dt) {
-    for (let i = this.projectiles.length - 1; i >= 0; i--) {
-      const pr = this.projectiles[i];
-      pr.age += dt;
-      pr.x += Math.cos(pr.angle) * pr.speed * dt;
-      pr.y += Math.sin(pr.angle) * pr.speed * dt;
-      if (pr.age >= pr.life || pr.x < ARENA_WALL || pr.x > ARENA_W - ARENA_WALL || pr.y < ARENA_WALL || pr.y > ARENA_H - ARENA_WALL) {
-        pr._dead = true;
-        this.projectiles.splice(i, 1);
-        continue;
+      this.fx.spawn("shadow/necro-skulls", { x: b.x, y: b.y, palette: PALETTES.DEMON_VOID });
+    } else {
+      // Summon guards
+      for (let i = 0; i < 3; i++) {
+        const a = Math.random() * Math.PI * 2;
+        this.spawnSpecificEnemy("footman", clamp(b.x + Math.cos(a) * 48, WALL_PAD, ARENA_W - WALL_PAD), clamp(b.y + Math.sin(a) * 36, WALL_PAD, ARENA_H - WALL_PAD));
       }
-      for (const e of this.enemies) {
-        if (e.dead || pr.hitIds.has(e.id)) continue;
-        if (dist(pr.x, pr.y, e.x, e.y) <= pr.radius + e.radius) {
-          pr.hitIds.add(e.id);
-          this.damageEnemy(e, pr.dmg, { burn: pr.burn, chill: pr.chill, knock: 26 });
-          pr.pierce--;
-          if (pr.pierce <= 0) {
-            pr._dead = true;
-            this.projectiles.splice(i, 1);
-            break;
-          }
-        }
-      }
+      this.fx.spawn("spawn/spawn-portal", { x: b.x, y: b.y, palette: PALETTES.DEMON_VOID });
     }
   }
 
-  updateEnemyProjectiles(dt) {
-    const p = this.player;
-    for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
-      const pr = this.enemyProjectiles[i];
-      pr.life -= dt;
-      pr.x += pr.vx * dt;
-      pr.y += pr.vy * dt;
-      if (pr.life <= 0 || pr.x < ARENA_WALL || pr.x > ARENA_W - ARENA_WALL || pr.y < ARENA_WALL || pr.y > ARENA_H - ARENA_WALL) {
-        this.enemyProjectiles.splice(i, 1);
-        continue;
-      }
-      if (dist(pr.x, pr.y, p.x, p.y - 12) <= pr.radius + p.radius) {
-        this.damagePlayer(pr.dmg);
-        this.enemyProjectiles.splice(i, 1);
-      }
-    }
-  }
-
-  updateOrbits(dt) {
-    const lv = this.player.stats.orbitLevel;
-    if (lv <= 0) return;
-    this.orbitAngle += dt * (2.8 + lv * 0.35);
-    const count = Math.min(4, 1 + lv);
-    for (let k = 0; k < count; k++) {
-      const a = this.orbitAngle + (k * Math.PI * 2) / count;
-      const sx = this.player.x + Math.cos(a) * 44;
-      const sy = this.player.y + Math.sin(a) * 32 - 12;
-      for (const e of this.enemies) {
-        if (e.dead) continue;
-        const last = this.orbitHitTimers.get(e.id) ?? -10;
-        if (this.worldTime - last < 0.5) continue;
-        if (dist(sx, sy, e.x, e.y - 12) < 18 + e.radius) {
-          this.orbitHitTimers.set(e.id, this.worldTime);
-          this.damageEnemy(e, 16 + lv * 10, { knock: 20, noCrit: true });
-        }
-      }
-    }
-  }
-
-  updateDrops(dt) {
-    const p = this.player;
-    const range = p.stats.pickupRange;
-    for (let i = this.drops.length - 1; i >= 0; i--) {
-      const d = this.drops[i];
-      d.bob += dt * 5;
-      const dp = dist(d.x, d.y, p.x, p.y);
-      if (dp < range) {
-        const pull = 250 * dt;
-        d.x += ((p.x - d.x) / Math.max(1, dp)) * pull;
-        d.y += ((p.y - d.y) / Math.max(1, dp)) * pull;
-      }
-      if (dp < 16) {
-        if (d.kind === "xp") {
-          p.xp += d.value;
-          this.sfx.play("xp");
-          if (p.xp >= p.xpNext) {
-            p.xp -= p.xpNext;
-            p.level++;
-            p.xpNext = Math.round(p.xpNext * 1.25 + 18);
-            this.sfx.play("levelUp");
-            this.fx.spawn("arcane/mana-burst", { x: p.x, y: p.y, palette: PALETTES.ABYSS_GOLD });
-            const choices = rollBlessingChoices(this.ownedBlessings);
-            if (choices.length > 0) {
-              this.setState("levelup");
-              this.cb.onLevelUp?.(choices, p.level, this.ownedBlessings);
-            }
-          }
-        } else if (d.kind === "jade") {
-          this.runJade += d.value;
-          if (this.worldTime - this.lastCollectFxTime > 0.25) {
-            this.lastCollectFxTime = this.worldTime;
-            this.fx.spawn("pickups/collect-burst", { x: p.x, y: p.y - 12, palette: PALETTES.SOUL_JADE });
-          }
-        } else if (d.kind === "heal") {
-          const healed = Math.min(p.maxHp - p.hp, d.value);
-          p.hp += healed;
-          this.spawnText(p.x, p.y - 36, `+${healed || d.value}`, "#7ef7de", 1.05);
-          this.fx.spawn("holy/heal-aoe", { x: p.x, y: p.y, palette: PALETTES.SOUL_JADE });
-          this.sfx.play("xp");
-        }
-        this.drops.splice(i, 1);
-      }
-    }
-  }
-
-  updateTelegraphs(dt) {
-    for (let i = this.telegraphs.length - 1; i >= 0; i--) {
-      this.telegraphs[i].life -= dt;
-      if (this.telegraphs[i].life <= 0) this.telegraphs.splice(i, 1);
-    }
-  }
-
-  updateTexts(dt) {
-    for (let i = this.texts.length - 1; i >= 0; i--) {
-      const t = this.texts[i];
-      t.age += dt;
-      t.y += t.vy * dt;
-      t.vy += 105 * dt;
-      if (t.age >= t.life) this.texts.splice(i, 1);
-    }
-  }
-
-  updateAfterimages(dt) {
-    for (let i = this.afterimages.length - 1; i >= 0; i--) {
-      this.afterimages[i].life -= dt;
-      if (this.afterimages[i].life <= 0) this.afterimages.splice(i, 1);
-    }
-  }
-
-  updateLightningArcs(dt) {
-    for (let i = this.lightningArcs.length - 1; i >= 0; i--) {
-      this.lightningArcs[i].life -= dt;
-      if (this.lightningArcs[i].life <= 0) this.lightningArcs.splice(i, 1);
-    }
-  }
-
-  findNearestEnemy(x, y, maxR) {
+  // ---------- Damage & Combat Helpers (used by heroes.js / skillsV4.js) ----------
+  findNearestEnemy(x, y, maxR = 260) {
     let best = null;
-    let bestD = maxR;
-    for (const e of this.enemies) {
+    let bestD2 = maxR * maxR;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
       if (e.dead) continue;
-      const d = dist(x, y, e.x, e.y);
-      if (d < bestD) {
-        bestD = d;
+      const d2 = distSq(x, y, e.x, e.y);
+      if (d2 < bestD2) {
+        bestD2 = d2;
         best = e;
       }
     }
     return best;
   }
 
-  findRandomEnemy(x, y, maxR) {
-    const list = this.enemies.filter((e) => !e.dead && dist(x, y, e.x, e.y) <= maxR);
-    if (list.length === 0) return null;
-    return list[Math.floor(Math.random() * list.length)];
+  findRandomEnemy(x, y, maxR = 260) {
+    const cands = [];
+    const r2 = maxR * maxR;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!e.dead && !e.isBarrel && distSq(x, y, e.x, e.y) <= r2) cands.push(e);
+    }
+    if (!cands.length) return this.findNearestEnemy(x, y, maxR);
+    return cands[Math.floor(Math.random() * cands.length)];
   }
 
-  // ---------- Render Pipeline ----------
-  render() {
-    const ctx = this.ctx;
-    const W = this.viewW;
-    const H = this.viewH;
-    const themeKey = this.state === "lobby" ? this.previewThemeKey : this.currentStage.theme;
-
-    const shakeX = this.shakeTime > 0 ? (Math.random() - 0.5) * 2 * this.shakeAmp : 0;
-    const shakeY = this.shakeTime > 0 ? (Math.random() - 0.5) * 2 * this.shakeAmp : 0;
-    const camLeft = Math.floor(this.camX + shakeX);
-    const camTop = Math.floor(this.camY + shakeY);
-
-    ctx.save();
-    if (this.camZoom > 1.002) {
-      ctx.translate(W / 2, H / 2);
-      ctx.scale(this.camZoom, this.camZoom);
-      ctx.translate(-W / 2, -H / 2);
-    }
-
-    // 1. Arena background & decals
-    this.arena.drawBackground(ctx, camLeft, camTop, W, H, themeKey, this.worldTime);
-
-    // 2. Enemy telegraphs
-    for (const tg of this.telegraphs) {
-      const progress = 1 - tg.life / tg.maxLife;
-      const sx = tg.x - camLeft;
-      const sy = tg.y - camTop;
-      ctx.strokeStyle = `rgba(255, 76, 60, ${(0.55 + progress * 0.4).toFixed(2)})`;
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.ellipse(sx, sy, tg.rx, tg.ry, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.fillStyle = `rgba(240, 48, 42, ${(0.14 + progress * 0.25).toFixed(2)})`;
-      ctx.beginPath();
-      ctx.ellipse(sx, sy, tg.rx * progress, tg.ry * progress, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // 3. Back pixelfx layer (TRUE additive glow!)
-    this.fx.renderLayers(camLeft, camTop);
-    this.fx.compositeBack(ctx, 0.9);
-
-    // 4. Drops
-    for (const d of this.drops) {
-      const sx = Math.round(d.x - camLeft);
-      const sy = Math.round(d.y - camTop + Math.sin(d.bob) * 2.2);
-      ctx.fillStyle = "rgba(0,0,0,0.4)";
-      ctx.beginPath();
-      ctx.ellipse(sx, d.y - camTop + 2, 4, 2, 0, 0, Math.PI * 2);
-      ctx.fill();
-      if (d.kind === "xp") {
-        ctx.fillStyle = "#48b6f7";
-        ctx.fillRect(sx - 2, sy - 5, 5, 5);
-        ctx.fillStyle = "#e3f7ff";
-        ctx.fillRect(sx - 1, sy - 4, 2, 2);
-      } else if (d.kind === "jade") {
-        ctx.fillStyle = "#159c84";
-        ctx.fillRect(sx - 3, sy - 6, 6, 7);
-        ctx.fillStyle = "#7ef7de";
-        ctx.fillRect(sx - 1, sy - 5, 3, 4);
-      } else {
-        ctx.fillStyle = "#e63b2e";
-        ctx.fillRect(sx - 3, sy - 6, 6, 6);
-        ctx.fillStyle = "#ffe08a";
-        ctx.fillRect(sx - 1, sy - 4, 2, 2);
+  applyAoeDamage(x, y, radius, baseDmg, opts = {}) {
+    const near = this.grid.query(x, y, radius + 24, this._queryBuf);
+    let hits = 0;
+    for (let i = 0; i < near.length; i++) {
+      const e = near[i];
+      if (e.dead) continue;
+      if (distSq(x, y, e.x, e.y) <= (radius + e.radius) ** 2) {
+        hits++;
+        this.damageEnemy(e, baseDmg, opts);
       }
     }
-
-    // 5. Dash ghost afterimages
-    const dashSpr = this.atlas.hero.dash[0];
-    for (const img of this.afterimages) {
-      ctx.save();
-      ctx.globalAlpha = (img.life / img.maxLife) * 0.5;
-      ctx.translate(Math.round(img.x - camLeft), Math.round(img.y - camTop));
-      ctx.scale(img.facing, 1);
-      ctx.drawImage(dashSpr.flash, -Math.floor(dashSpr.w / 2), -dashSpr.h + 5);
-      ctx.restore();
-    }
-
-    // 6. Y-sorted entities
-    const drawList = [{ y: this.player.y, isPlayer: true }];
-    for (const e of this.enemies) drawList.push({ y: e.y, e });
-    drawList.sort((a, b) => a.y - b.y);
-    for (const item of drawList) {
-      if (item.isPlayer) this.drawPlayer(ctx, camLeft, camTop);
-      else this.drawEnemy(ctx, item.e, camLeft, camTop);
-    }
-
-    // 7. Orbiting necro skulls
-    if (this.player.stats.orbitLevel > 0) {
-      const count = Math.min(4, 1 + this.player.stats.orbitLevel);
-      for (let k = 0; k < count; k++) {
-        const a = this.orbitAngle + (k * Math.PI * 2) / count;
-        const ox = Math.round(this.player.x + Math.cos(a) * 44 - camLeft);
-        const oy = Math.round(this.player.y + Math.sin(a) * 32 - 12 - camTop);
-        ctx.fillStyle = "#159c84";
-        ctx.fillRect(ox - 4, oy - 4, 8, 7);
-        ctx.fillStyle = "#dcfff6";
-        ctx.fillRect(ox - 3, oy - 3, 6, 5);
-        ctx.fillStyle = "#120c10";
-        ctx.fillRect(ox - 2, oy - 1, 1, 2);
-        ctx.fillRect(ox + 1, oy - 1, 1, 2);
-      }
-    }
-
-    // 8. Enemy projectiles
-    for (const pr of this.enemyProjectiles) {
-      const sx = Math.round(pr.x - camLeft);
-      const sy = Math.round(pr.y - camTop);
-      ctx.fillStyle = pr.color;
-      if (pr.kind === "arrow") {
-        const a = Math.atan2(pr.vy, pr.vx);
-        ctx.save();
-        ctx.translate(sx, sy);
-        ctx.rotate(a);
-        ctx.fillRect(-5, -1, 10, 2);
-        ctx.fillStyle = "#fff";
-        ctx.fillRect(3, -1, 3, 2);
-        ctx.restore();
-      } else {
-        ctx.beginPath();
-        ctx.arc(sx, sy, 4, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(sx - 1, sy - 1, 2, 2);
-      }
-    }
-
-    // 9. Chain lightning crisp arcs
-    for (const arc of this.lightningArcs) {
-      ctx.strokeStyle = "#fff8b8";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(arc.x1 - camLeft, arc.y1 - camTop);
-      const midX = (arc.x1 + arc.x2) / 2 + (Math.random() - 0.5) * 14 - camLeft;
-      const midY = (arc.y1 + arc.y2) / 2 + (Math.random() - 0.5) * 12 - camTop;
-      ctx.lineTo(midX, midY);
-      ctx.lineTo(arc.x2 - camLeft, arc.y2 - camTop);
-      ctx.stroke();
-    }
-
-    // 10. Front pixelfx layer (TRUE additive glow!)
-    this.fx.compositeFront(ctx, 1.0);
-
-    // 11. Floating theme embers / motes
-    this.arena.drawAmbientMotes(ctx, camLeft, camTop, W, H, themeKey);
-
-    // 12. Floating damage numbers
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    for (const t of this.texts) {
-      const alpha = Math.max(0, 1 - t.age / t.life);
-      const pop = t.age < 0.08 ? 1.32 : 1.0;
-      const fontSize = Math.round(12 * t.scale * pop);
-      ctx.font = `900 ${fontSize}px monospace`;
-      const sx = Math.round(t.x - camLeft);
-      const sy = Math.round(t.y - camTop);
-      ctx.globalAlpha = alpha;
-      ctx.lineWidth = 2.8;
-      ctx.strokeStyle = "#120c10";
-      ctx.strokeText(t.text, sx, sy);
-      ctx.fillStyle = t.color;
-      ctx.fillText(t.text, sx, sy);
-    }
-    ctx.globalAlpha = 1;
-
-    ctx.restore();
-
-    // 13. Theme ambient tint + low HP crimson pulse vignette
-    const hpRatio = this.player.hp / this.player.maxHp;
-    this.arena.drawVignette(ctx, W, H, themeKey, hpRatio < 0.3 ? (0.3 - hpRatio) / 0.3 : 0);
-
-    // 14. Full-screen dramatic impact flash (covers top/bottom edges of portrait phone!)
-    if (this.flashTimer > 0) {
-      ctx.fillStyle = this.flashTimer > 0.08 ? "rgba(255,250,235,0.45)" : "rgba(20,10,14,0.35)";
-      ctx.fillRect(0, 0, W, H);
-    }
-
-    // 15. Subtle carved-bronze floating virtual thumbstick overlay
-    if (this.state === "playing" && this.joyOrigin && this.joyKnob) {
-      ctx.strokeStyle = "rgba(240, 194, 101, 0.55)";
-      ctx.fillStyle = "rgba(20, 14, 18, 0.32)";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(this.joyOrigin.x, this.joyOrigin.y, 26, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = "rgba(240, 194, 101, 0.78)";
-      ctx.beginPath();
-      ctx.arc(this.joyKnob.x, this.joyKnob.y, 11, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    return hits;
   }
 
-  drawPlayer(ctx, camLeft, camTop) {
+  damageEnemy(e, rawDmg, opts = {}) {
+    if (e.dead) return;
     const p = this.player;
-    const sx = Math.round(p.x - camLeft);
-    const sy = Math.round(p.y - camTop);
 
-    // Contact shadow
-    ctx.fillStyle = "rgba(0,0,0,0.48)";
-    ctx.beginPath();
-    ctx.ellipse(sx, sy + 1, 13, 5, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Charge Cleave golden ring
-    if (p.isCharging) {
-      const pct = Math.min(1, p.chargeTime / 0.28);
-      ctx.strokeStyle = pct >= 1 ? "#fff06e" : "#f0c265";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.ellipse(sx, sy + 1, 16 + pct * 9, 9 + pct * 5, 0, 0, Math.PI * 2 * pct);
-      ctx.stroke();
-    }
-
-    // 5-node dynamic fluttering crimson cape behind hero!
-    if (this.capeNodes.length >= 2) {
-      ctx.beginPath();
-      for (let i = 0; i < this.capeNodes.length; i++) {
-        const nx = this.capeNodes[i].x - camLeft;
-        const ny = this.capeNodes[i].y - camTop - (4 - i) * 0.4;
-        if (i === 0) ctx.moveTo(nx, ny);
-        else ctx.lineTo(nx, ny);
+    if (e.isBarrel) {
+      e.hp -= rawDmg;
+      e.hitFlash = 0.1;
+      if (e.hp <= 0) {
+        e.dead = true;
+        this.sfx.play("explosion");
+        this.addShake(5.5, 0.25);
+        this.fx.spawn("explosions/big-explosion", { x: e.x, y: e.y, palette: PALETTES.CRIMSON_BLADE });
+        this.arena.addDecal("scorch", e.x, e.y, 52);
+        this.applyAoeDamage(e.x, e.y, 110, Math.max(120, p.stats.atk * 3.8), { burn: true, knock: 90, breakShield: true, skillName: "火药炸桶" });
       }
-      for (let i = this.capeNodes.length - 1; i >= 0; i--) {
-        const nx = this.capeNodes[i].x - camLeft;
-        const ny = this.capeNodes[i].y - camTop + 5 + i * 1.4;
-        ctx.lineTo(nx, ny);
+      return;
+    }
+
+    let dmg = rawDmg;
+    // Xiahou Dun passive: low HP deals more damage
+    if (this.heroDef.id === "xiahoudun") {
+      const lostPct = 1 - p.hp / p.maxHp;
+      dmg *= 1 + Math.floor(lostPct * 10) * 0.05;
+    }
+    // Zhao Yun passive: +10% crit
+    const baseCrit = p.stats.crit + (this.heroDef.id === "zhaoyun" ? 0.1 : 0) + (this.superTimer > 0 ? 0.18 : 0);
+    const isCrit = !opts.isDot && (this.perfectCritTimer > 0 || Math.random() < baseCrit);
+    if (isCrit) {
+      dmg *= p.stats.critDmg;
+      if (this.perfectCritTimer > 0) this.perfectCritTimer = 0;
+    }
+
+    // Shielded frontal reduction unless broken
+    if (e.shieldFront && !opts.breakShield && !opts.isDot) {
+      const fromPlayer = (p.x - e.x) * e.facing > 0;
+      if (fromPlayer) dmg *= 0.6;
+    }
+
+    // Synergy & passive bonuses
+    if (e.chillTimer > 0) {
+      if (p.stats.chillBonusDmg > 0) dmg *= 1 + p.stats.chillBonusDmg;
+      if (this.activeCombos.some((c) => c.id === "cb_ice_sword")) dmg *= 1.35;
+    }
+    if ((e.isElite || e.isBoss) && (opts.eliteMult || p.stats.eliteBonus)) {
+      dmg *= (opts.eliteMult ?? 1) * (1 + p.stats.eliteBonus);
+    }
+
+    const finalDmg = Math.max(1, Math.round(dmg));
+    e.hp -= finalDmg;
+    e.hitFlash = 0.09;
+
+    if (opts.burn) e.burnTimer = Math.max(e.burnTimer, 3.2);
+    if (opts.chill) e.chillTimer = Math.max(e.chillTimer, opts.chill);
+    if (opts.root) e.rootTimer = Math.max(e.rootTimer, opts.root);
+    if (opts.poison) e.poisonTimer = Math.max(e.poisonTimer, 4.0);
+
+    if (opts.knock && !e.isBoss && !e.isChest) {
+      const dx = e.x - p.x;
+      const dy = e.y - p.y;
+      const d = Math.hypot(dx, dy) || 1;
+      e.x = clamp(e.x + (dx / d) * opts.knock * 0.25, WALL_PAD, ARENA_W - WALL_PAD);
+      e.y = clamp(e.y + (dy / d) * opts.knock * 0.18, WALL_PAD, ARENA_H - WALL_PAD);
+    }
+
+    if (opts.skillName) this.recordSkillDmg(opts.skillName, finalDmg);
+
+    // Lifesteal
+    if (!opts.isDot && (p.stats.lifesteal > 0 || (this.heroDef.id === "xiahoudun" && isCrit))) {
+      const heal = Math.round(finalDmg * (p.stats.lifesteal + (isCrit && this.heroDef.id === "xiahoudun" ? 0.05 : 0)));
+      if (heal > 0 && p.hp < p.maxHp) p.hp = Math.min(p.maxHp, p.hp + heal);
+    }
+
+    // Combo synergy: 雷火天罚 on crit!
+    if (isCrit && !opts.isSynergy && this.activeCombos.some((c) => c.id === "cb_thunder_fire") && Math.random() < 0.35) {
+      this.fx.spawn("holy/smite", { x: e.x, y: e.y, palette: PALETTES.THUNDER_GOLD });
+      this.applyAoeDamage(e.x, e.y, 48, p.stats.atk * 1.4, { isSynergy: true, burn: true, skillName: "雷火天罚" });
+    }
+
+    if (!opts.isDot) {
+      this.spawnText(
+        e.x + (Math.random() - 0.5) * 14,
+        e.y - 24,
+        isCrit ? `${finalDmg}!` : `${finalDmg}`,
+        isCrit ? "#ffdc6b" : "#f5efe1",
+        isCrit ? 1.18 : 0.88
+      );
+      if (isCrit) {
+        this.fx.spawn("impacts/crit-hit", { x: opts.hitX ?? e.x, y: opts.hitY ?? e.y - 10, palette: PALETTES.ABYSS_GOLD });
+        this.sfx.play("crit");
+      } else if (Math.random() < 0.35) {
+        this.fx.spawn("impacts/hit-spark", { x: opts.hitX ?? e.x, y: opts.hitY ?? e.y - 10 });
       }
-      ctx.closePath();
-      ctx.fillStyle = "#b82422";
-      ctx.fill();
-      ctx.strokeStyle = "#f0c265";
-      ctx.lineWidth = 0.8;
-      ctx.stroke();
+    } else if (Math.random() < 0.4) {
+      this.spawnText(e.x, e.y - 18, `${finalDmg}`, opts.color || "#ff8d33", 0.72);
     }
 
-    let spr;
-    if (p.fsm === "dash") spr = this.atlas.hero.dash[0];
-    else if (p.fsm === "heavy") spr = this.atlas.hero.slam[0];
-    else if (p.fsm === "attack" || p.fsm === "dashStrike" || p.fsm === "skill") {
-      if (p.comboStep === 3) spr = this.atlas.hero.spin[0];
-      else if (p.comboStep === 4) spr = this.atlas.hero.slam[0];
-      else spr = p.fsmTimer < 0.04 ? this.atlas.hero.windup[0] : this.atlas.hero.slash[p.comboStep === 2 ? 1 : 0];
-    } else if (p.fsm === "move") {
-      spr = this.atlas.hero.run[Math.floor(p.animTime * 12) % 4];
-    } else {
-      spr = this.atlas.hero.idle[Math.floor(p.animTime * 2.8) % 2];
-    }
-
-    ctx.save();
-    ctx.translate(sx, sy);
-    ctx.scale(p.facing, 1);
-    ctx.drawImage(p.hitFlash > 0 ? spr.flash : spr.normal, -Math.floor(spr.w / 2), -spr.h + 5);
-    ctx.restore();
+    if (e.hp <= 0) this.onEnemyKilled(e);
   }
 
-  drawEnemy(ctx, e, camLeft, camTop) {
-    const sx = Math.round(e.x - camLeft);
-    const sy = Math.round(e.y - camTop);
-    const sprSet = this.atlas.enemies[e.type];
-    const spr = sprSet[Math.floor(e.animTime * (e.isBoss ? 3.5 : 5)) % 2];
+  onEnemyKilled(e) {
+    e.dead = true;
+    this.kills++;
+    this.combo++;
+    this.comboTimer = 3.2;
+    this.addRage(e.isBoss ? 35 : e.isElite ? 12 : 2.2);
 
-    ctx.fillStyle = "rgba(0,0,0,0.44)";
-    ctx.beginPath();
-    ctx.ellipse(sx, sy + 1, e.isBoss ? 22 : 10, e.isBoss ? 8 : 4, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    if (e.chillTimer > 0) {
-      ctx.strokeStyle = "rgba(158,227,255,0.85)";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.ellipse(sx, sy + 1, e.radius + 3, (e.radius + 3) * 0.55, 0, 0, Math.PI * 2);
-      ctx.stroke();
+    // Guan Yu / Blood-Blade synergy kill heal
+    if (this.heroDef.id === "guanyu") {
+      this.killHealCounter++;
+      if (this.killHealCounter >= 5) {
+        this.killHealCounter = 0;
+        const h = Math.round(this.player.maxHp * 0.04);
+        this.player.hp = Math.min(this.player.maxHp, this.player.hp + h);
+      }
+    }
+    if (this.activeCombos.some((c) => c.id === "cb_blood_blade")) {
+      this.player.hp = Math.min(this.player.maxHp, this.player.hp + 2);
     }
 
-    ctx.save();
-    ctx.translate(sx, sy);
-    ctx.scale(e.facing, 1);
-    ctx.drawImage(e.hitFlash > 0 ? spr.flash : spr.normal, -Math.floor(spr.w / 2), -spr.h + 4);
-    ctx.restore();
+    this.fx.spawn(e.isBoss ? "explosions/big-explosion" : "spawn/poof", {
+      x: e.x, y: e.y - 6, palette: e.isBoss ? PALETTES.ABYSS_GOLD : PALETTES.SOUL_JADE,
+    });
 
-    if (e.burnTimer > 0) {
-      ctx.fillStyle = Math.sin(this.worldTime * 20 + e.id) > 0 ? "#ff8d33" : "#fff06e";
-      ctx.fillRect(sx - 2, sy - (e.isBoss ? 38 : 20), 4, 5);
+    const rw = this.mode.rewardMult * this.player.stats.goldMult;
+    const goldGain = Math.round(e.gold * rw);
+    this.runGold += goldGain;
+    this.runSoul += e.soul;
+    if (e.isElite) {
+      this.eliteKills++;
+      this.runIron += this.mode.eliteBoost ? 6 : 3;
+      if (Math.random() < 0.48 || this.trialTimer > 0) {
+        const gear = rollEquipmentDrop(this.map.id + 1, this.mode.id);
+        this.droppedGear.push(gear);
+        this.spawnText(e.x, e.y - 42, `掉落:${gear.name}`, "#ffdc6b", 0.96);
+      }
+    }
+    if (e.isChest) {
+      this.runGold += 120;
+      this.runIron += 6;
+      this.runJade += 8;
+      const gear = rollEquipmentDrop(this.map.id + 2, this.mode.treasure ? "treasure" : this.mode.id);
+      this.droppedGear.push(gear);
+      this.cb.onToast?.("开启秘宝玄箱!", `获得 ${gear.name} 与大量金币!`);
     }
 
-    if (!e.isBoss && e.hp < e.maxHp) {
-      const bw = 20;
-      const pct = Math.max(0, e.hp / e.maxHp);
-      ctx.fillStyle = "#120c10";
-      ctx.fillRect(sx - bw / 2 - 1, sy - spr.h, bw + 2, 4);
-      ctx.fillStyle = "#eb4f42";
-      ctx.fillRect(sx - bw / 2, sy - spr.h + 1, Math.round(bw * pct), 2);
+    // Spawn XP orb pickup
+    this.pickups.push({
+      x: e.x, y: e.y, xp: Math.round(e.xp * this.player.stats.xpMult), kind: e.isBoss ? "jade" : e.isElite ? "soul" : "xp",
+    });
+
+    if (e.isBoss) {
+      this.bossKills++;
+      this.runHeroSoul += 8 + this.map.id * 3;
+      this.runIron += 10 + this.map.id * 3;
+      this.runJade += 22 + this.map.id * 6;
+      const gear = rollEquipmentDrop(this.map.id + 3, this.mode.hell ? "hell" : "boss");
+      this.droppedGear.push(gear);
+      this.activeBoss = null;
+      this.bossDefeated = true;
+      this.hitStopTimer = 0.08;
+      this.addShake(8, 0.45);
+      this.sfx.play("victory");
+      if (!this.mode.endless) {
+        this.delayedTasks.push({ t: 1.0, fn: () => this.finishRun(true) });
+      } else {
+        this.cb.onToast?.("斩杀首领!", `爆出 ${gear.name} · 无限挑战继续!`);
+        this.bossSpawned = false;
+      }
     }
+  }
+
+  damagePlayer(rawDmg, attacker) {
+    const p = this.player;
+    if (p.invulnTimer > 0 || this.state !== "playing") return;
+    p.invulnTimer = 0.48;
+    p.hitFlash = 0.16;
+
+    const defMit = 100 / (100 + p.stats.def * 2.2);
+    let dmg = Math.max(1, Math.round(rawDmg * defMit));
+    if (p.shield > 0) {
+      const absorb = Math.min(p.shield, dmg);
+      p.shield -= absorb;
+      dmg -= absorb;
+      this.fx.spawn("impacts/shield-block", { x: p.x, y: p.y - 10, palette: PALETTES.FROST_STEEL });
+    }
+    if (dmg > 0) {
+      p.hp = Math.max(0, p.hp - dmg);
+      this.sfx.play("playerHit");
+      this.addShake(4.2, 0.18);
+      this.spawnText(p.x, p.y - 34, `-${dmg}`, "#ff5468", 1.05);
+    }
+
+    // Thorns reflect!
+    if (attacker && !attacker.dead && p.stats.thorns > 0) {
+      this.damageEnemy(attacker, rawDmg * p.stats.thorns, { isDot: true, color: "#f0ca75", skillName: "荆棘反伤" });
+    }
+
+    if (p.hp <= 0) {
+      this.finishRun(false);
+    }
+  }
+
+  triggerChainLightning(startEnemy, bounces, dmg, fromX, fromY) {
+    const visited = new Set([startEnemy]);
+    let cur = startEnemy;
+    let px = fromX;
+    let py = fromY;
+    for (let i = 0; i < bounces && cur; i++) {
+      this.fx.spawn("lightning/chain-lightning", { x: cur.x, y: cur.y - 12, palette: PALETTES.THUNDER_GOLD });
+      this.fx.spawn("lightning/zap-hit", { x: cur.x, y: cur.y - 12, palette: PALETTES.THUNDER_GOLD });
+      this.damageEnemy(cur, dmg * Math.pow(0.88, i), { skillName: "连锁闪电" });
+      px = cur.x;
+      py = cur.y;
+      let next = null;
+      let bestD2 = 135 * 135;
+      for (const e of this.enemies) {
+        if (e.dead || visited.has(e)) continue;
+        const d2 = distSq(px, py, e.x, e.y);
+        if (d2 < bestD2) { bestD2 = d2; next = e; }
+      }
+      if (next) visited.add(next);
+      cur = next;
+    }
+  }
+
+  spawnHazard(cfg) {
+    const item = {
+      ...cfg,
+      tickCd: 0,
+      fxHandle: this.fx.spawn(cfg.fxId, { x: cfg.x, y: cfg.y, palette: cfg.palette, maxLife: cfg.life }),
+    };
+    this.hazards.push(item);
+  }
+
+  spawnPlayerProj(cfg) {
+    this.playerProjs.push({
+      ...cfg,
+      vx: Math.cos(cfg.angle) * cfg.speed,
+      vy: Math.sin(cfg.angle) * cfg.speed,
+      hitSet: new Set(),
+      fxTick: 0,
+    });
+  }
+
+  spawnAlly(cfg) {
+    this.allies.push({ ...cfg, atkCd: 0.25, animPhase: Math.random() * 6 });
+  }
+
+  spawnText(x, y, text, color = "#fff", scale = 1) {
+    if (this.texts.length > 42) this.texts.shift();
+    this.texts.push({ x, y, text, color, scale, life: 0.72, maxLife: 0.72, vy: -32 });
+  }
+
+  recordSkillDmg(name, dmg) {
+    if (!name) return;
+    this.skillDmgLog[name] = (this.skillDmgLog[name] ?? 0) + dmg;
+  }
+
+  // ---------- Secondary Entity Updates ----------
+  updateAllies(dt) {
+    const hasVenomCombo = this.activeCombos.some((c) => c.id === "cb_venom_ghost");
+    for (let i = this.allies.length - 1; i >= 0; i--) {
+      const a = this.allies[i];
+      a.life -= dt;
+      a.animPhase += dt * 7;
+      if (a.life <= 0) { this.allies.splice(i, 1); continue; }
+      if (a.atkCd > 0) a.atkCd -= dt;
+
+      const tgt = this.findNearestEnemy(a.x, a.y, 240);
+      if (!tgt) {
+        const dx = this.player.x - a.x;
+        const dy = this.player.y - a.y;
+        const d = Math.hypot(dx, dy);
+        if (d > 48) { a.x += (dx / d) * a.speed * 0.7 * dt; a.y += (dy / d) * a.speed * 0.7 * dt; }
+        continue;
+      }
+      const dx = tgt.x - a.x;
+      const dy = tgt.y - a.y;
+      const d = Math.hypot(dx, dy) || 1;
+      if (d > a.range) {
+        a.x += (dx / d) * a.speed * dt;
+        a.y += (dy / d) * a.speed * dt;
+      } else if (a.atkCd <= 0) {
+        a.atkCd = a.ranged ? 1.0 : 0.75;
+        if (a.ranged) {
+          this.spawnPlayerProj({
+            x: a.x, y: a.y, angle: Math.atan2(dy, dx), speed: 240, radius: 10,
+            dmg: a.dmg, pierce: 2, life: 1.1, fxId: "projectiles/arrow", palette: PALETTES.SOUL_JADE,
+            poison: hasVenomCombo, skillName: a.skillName,
+          });
+        } else {
+          this.fx.spawn("melee/sword-slash", { x: tgt.x, y: tgt.y, palette: PALETTES.SOUL_JADE });
+          this.damageEnemy(tgt, a.dmg, { poison: hasVenomCombo, skillName: a.skillName });
+        }
+      }
+    }
+  }
+
+  updatePlayerProjs(dt) {
+    for (let i = this.playerProjs.length - 1; i >= 0; i--) {
+      const pr = this.playerProjs[i];
+      pr.life -= dt;
+      if (pr.life <= 0) { this.playerProjs.splice(i, 1); continue; }
+
+      if (pr.homing) {
+        const tgt = this.findNearestEnemy(pr.x, pr.y, 175);
+        if (tgt && !pr.hitSet.has(tgt)) {
+          const want = Math.atan2(tgt.y - pr.y, tgt.x - pr.x);
+          const spd = Math.hypot(pr.vx, pr.vy) || pr.speed;
+          pr.vx += (Math.cos(want) * spd - pr.vx) * Math.min(1, dt * 6.5);
+          pr.vy += (Math.sin(want) * spd - pr.vy) * Math.min(1, dt * 6.5);
+        }
+      }
+      pr.x += pr.vx * dt;
+      pr.y += pr.vy * dt;
+
+      pr.fxTick -= dt;
+      if (pr.fxTick <= 0 && pr.fxId) {
+        pr.fxTick = 0.08;
+        this.fx.spawn(pr.fxId, { x: pr.x, y: pr.y - 6, palette: pr.palette, maxLife: 0.25 });
+      }
+
+      const near = this.grid.query(pr.x, pr.y, pr.radius + 16, this._queryBuf);
+      for (let j = 0; j < near.length; j++) {
+        const e = near[j];
+        if (e.dead || pr.hitSet.has(e)) continue;
+        if (distSq(pr.x, pr.y, e.x, e.y) <= (pr.radius + e.radius) ** 2) {
+          pr.hitSet.add(e);
+          this.damageEnemy(e, pr.dmg, { burn: pr.burn, chill: pr.chill, root: pr.root, poison: pr.poison, skillName: pr.skillName });
+          if (pr.explode) {
+            this.fx.spawn("explosions/small-explosion", { x: pr.x, y: pr.y, palette: pr.palette });
+            this.applyAoeDamage(pr.x, pr.y, 58, pr.dmg * 0.72, { burn: pr.burn, root: pr.root, skillName: pr.skillName });
+          }
+          pr.pierce = (pr.pierce ?? 1) - 1;
+          if (pr.pierce <= 0) { this.playerProjs.splice(i, 1); break; }
+        }
+      }
+    }
+  }
+
+  updateEnemyProjs(dt) {
+    const p = this.player;
+    for (let i = this.enemyProjs.length - 1; i >= 0; i--) {
+      const pr = this.enemyProjs[i];
+      pr.life -= dt;
+      pr.x += pr.vx * dt;
+      pr.y += pr.vy * dt;
+      if (pr.life <= 0 || pr.x < ARENA_WALL || pr.x > ARENA_W - ARENA_WALL || pr.y < ARENA_WALL || pr.y > ARENA_H - ARENA_WALL) {
+        this.enemyProjs.splice(i, 1);
+        continue;
+      }
+      if (distSq(pr.x, pr.y, p.x, p.y) <= (pr.radius + p.radius) ** 2) {
+        this.damagePlayer(pr.dmg, null);
+        this.enemyProjs.splice(i, 1);
+      }
+    }
+  }
+
+  updateHazards(dt) {
+    for (let i = this.hazards.length - 1; i >= 0; i--) {
+      const h = this.hazards[i];
+      h.life -= dt;
+      h.x += (h.vx ?? 0) * dt;
+      h.y += (h.vy ?? 0) * dt;
+      if (h.fxHandle?.fx?.options) {
+        h.fxHandle.fx.options.x = Math.round(h.x);
+        h.fxHandle.fx.options.y = Math.round(h.y);
+      }
+      if (h.pull) {
+        const near = this.grid.query(h.x, h.y, h.radius + 32, this._queryBuf);
+        for (const e of near) {
+          if (e.dead || e.isBoss || e.isChest || e.isBarrel) continue;
+          const dx = h.x - e.x;
+          const dy = h.y - e.y;
+          const d = Math.hypot(dx, dy) || 1;
+          e.x += (dx / d) * h.pull * dt;
+          e.y += (dy / d) * h.pull * dt;
+        }
+      }
+      h.tickCd -= dt;
+      if (h.tickCd <= 0) {
+        h.tickCd = 0.42;
+        this.applyAoeDamage(h.x, h.y, h.radius, h.dmg, {
+          burn: h.burn, chill: h.chill, poison: h.poison, skillName: h.skillName,
+        });
+      }
+      if (h.life <= 0) this.hazards.splice(i, 1);
+    }
+  }
+
+  updateTelegraphs(dt) {
+    for (let i = this.telegraphs.length - 1; i >= 0; i--) {
+      const tg = this.telegraphs[i];
+      tg.timer -= dt;
+      if (tg.timer <= 0) {
+        if (tg.kind === "meteor" || tg.kind === "boss_slam") {
+          this.fx.spawn(tg.kind === "meteor" ? "fire/meteor" : "impacts/ground-slam", { x: tg.x, y: tg.y, palette: PALETTES.CRIMSON_BLADE });
+          this.sfx.play("explosion");
+          this.addShake(4.8, 0.22);
+          if (distSq(tg.x, tg.y, this.player.x, this.player.y) <= (tg.radius + 8) ** 2) {
+            this.damagePlayer(tg.dmg, tg.owner ?? null);
+          }
+          if (tg.kind === "meteor") this.applyAoeDamage(tg.x, tg.y, tg.radius, 45, { burn: true });
+        } else if (tg.kind === "lightning") {
+          this.fx.spawn("lightning/lightning-strike", { x: tg.x, y: tg.y, palette: PALETTES.THUNDER_GOLD });
+          this.sfx.play("lightning");
+          if (distSq(tg.x, tg.y, this.player.x, this.player.y) <= tg.radius ** 2) {
+            this.damagePlayer(tg.dmg, null);
+          }
+          this.applyAoeDamage(tg.x, tg.y, tg.radius, 52, { root: 0.4 });
+        }
+        this.telegraphs.splice(i, 1);
+      }
+    }
+  }
+
+  updatePickups(dt) {
+    const p = this.player;
+    const magR = p.stats.pickupRange * (this.superTimer > 0 ? 1.8 : 1);
+    for (let i = this.pickups.length - 1; i >= 0; i--) {
+      const g = this.pickups[i];
+      const dx = p.x - g.x;
+      const dy = p.y - g.y;
+      const d = Math.hypot(dx, dy);
+      if (d < magR && d > 1) {
+        const pull = 220 + (magR - d) * 3;
+        g.x += (dx / d) * pull * dt;
+        g.y += (dy / d) * pull * dt;
+      }
+      if (d < 18) {
+        this.gainXp(g.xp);
+        this.sfx.play("xp");
+        this.fx.spawn("pickups/collect-burst", { x: g.x, y: g.y, palette: PALETTES.SOUL_JADE });
+        this.pickups.splice(i, 1);
+      }
+    }
+  }
+
+  gainXp(amount) {
+    this.xp += amount;
+    while (this.xp >= this.xpNext) {
+      this.xp -= this.xpNext;
+      this.level++;
+      this.xpNext = Math.round(this.xpNext * 1.32 + 18);
+      this.pendingLevels++;
+    }
+    if (this.pendingLevels > 0 && this.state === "playing") {
+      this.openNextLevelUp();
+    }
+  }
+
+  openNextLevelUp() {
+    this.pendingLevels--;
+    this.levelChoices = rollLevelUpChoices(this.ownedActive, this.ownedPassive, this.evolvedSet);
+    if (!this.levelChoices.length) return;
+    this.state = "levelup";
+    this.sfx.play("levelUp");
+    this.cb.onLevelUp?.(this.levelChoices, this.level, this.activeCombos);
+  }
+
+  chooseLevelUp(index) {
+    if (this.state !== "levelup") return;
+    const pick = this.levelChoices[index];
+    if (!pick) return;
+
+    if (pick.kind === "evo") {
+      this.evolvedSet.add(pick.def.id);
+      if (!this.save.codex.evos.includes(pick.def.id)) this.save.codex.evos.push(pick.def.id);
+      this.cb.onToast?.("★ 技能进化!", pick.def.name);
+      this.fx.spawn("holy/holy-pillar", { x: this.player.x, y: this.player.y, palette: PALETTES.ABYSS_GOLD });
+    } else if (pick.kind === "active") {
+      this.ownedActive[pick.def.id] = (this.ownedActive[pick.def.id] ?? 0) + 1;
+      if (this.activeCooldowns[pick.def.id] === undefined) this.activeCooldowns[pick.def.id] = 0.25;
+      if (!this.save.codex.skills.includes(pick.def.id)) this.save.codex.skills.push(pick.def.id);
+    } else {
+      this.ownedPassive[pick.def.id] = (this.ownedPassive[pick.def.id] ?? 0) + 1;
+      if (!this.save.codex.skills.includes(pick.def.id)) this.save.codex.skills.push(pick.def.id);
+    }
+    this.refreshBattleStats();
+
+    if (this.pendingLevels > 0) {
+      this.openNextLevelUp();
+    } else {
+      this.state = "playing";
+      this.emitHud();
+    }
+  }
+
+  updateTexts(dt) {
+    for (let i = this.texts.length - 1; i >= 0; i--) {
+      const t = this.texts[i];
+      t.life -= dt;
+      t.y += t.vy * dt;
+      t.vy *= 0.94;
+      if (t.life <= 0) this.texts.splice(i, 1);
+    }
+  }
+
+  updateCamera(dt) {
+    const p = this.player;
+    this.camX += (p.x - this.camX) * Math.min(1, dt * 7);
+    this.camY += (p.y - this.camY) * Math.min(1, dt * 7);
+    const halfW = this.viewW / 2;
+    const halfH = this.viewH / 2;
+    this.camX = clamp(this.camX, halfW, ARENA_W - halfW);
+    this.camY = clamp(this.camY, halfH, ARENA_H - halfH);
+
+    if (this.zoomTimer > 0) {
+      this.zoomTimer -= dt;
+      if (this.zoomTimer <= 0) this.zoomTarget = 1;
+    }
+    this.zoom += (this.zoomTarget - this.zoom) * Math.min(1, dt * 10);
+    if (this.shakeTimer > 0) {
+      this.shakeTimer -= dt;
+      if (this.shakeTimer <= 0) this.shakeAmp = 0;
+    }
+  }
+
+  // ---------- Settlement & Offline Save ----------
+  finishRun(victory) {
+    this.state = "settled";
+    const clearBonus = victory ? 180 + this.map.id * 90 : 0;
+    const gold = Math.round((this.runGold + clearBonus) * this.mode.rewardMult * 0.65);
+    const soul = this.runSoul + (victory ? 30 + this.map.id * 12 : 0);
+    const iron = this.runIron + (victory ? 8 + this.map.id * 2 : 0);
+    const heroSoul = this.runHeroSoul + (victory ? 5 : 0);
+    const jade = this.runJade + (victory ? 18 : 0);
+    const runXp = this.kills * 12 + this.eliteKills * 45 + this.bossKills * 180;
+
+    if (victory && this.droppedGear.length === 0) {
+      this.droppedGear.push(rollEquipmentDrop(this.map.id + 1, this.mode.id));
+    }
+
+    this.save.currencies.gold += gold;
+    this.save.currencies.soulStone += soul;
+    this.save.currencies.iron += iron;
+    this.save.currencies.heroSoul += heroSoul;
+    this.save.currencies.jade += jade;
+    this.save.inventory.push(...this.droppedGear);
+
+    this.save.stats.totalKills += this.kills;
+    this.save.stats.eliteKills += this.eliteKills;
+    this.save.stats.bossKills += this.bossKills;
+    this.save.stats.totalRuns++;
+
+    const recKey = `${this.map.id}_${this.mode.id}`;
+    const prev = this.save.records[recKey] ?? { bestSec: 0, bestKills: 0, clears: 0 };
+    this.save.records[recKey] = {
+      bestSec: Math.max(prev.bestSec, Math.floor(this.time)),
+      bestKills: Math.max(prev.bestKills, this.kills),
+      clears: prev.clears + (victory ? 1 : 0),
+    };
+    writeSave(this.save);
+
+    const bestEntry = Object.entries(this.skillDmgLog).sort((a, b) => b[1] - a[1])[0];
+    const summary = {
+      victory,
+      mapName: `${this.map.chapter} · ${this.map.name}`,
+      modeName: this.mode.name,
+      durationSec: Math.floor(this.time),
+      kills: this.kills,
+      level: this.level,
+      eliteKills: this.eliteKills,
+      bossKills: this.bossKills,
+      gold, soul, iron, heroSoul, jade, runXp,
+      gear: this.droppedGear,
+      bestSkill: bestEntry ? `${bestEntry[0]} (${Math.round(bestEntry[1])})` : this.heroDef.basicName,
+      claimableAch: ACHIEVEMENTS.filter((a) => !this.save.claimedAch.includes(a.id) && a.req(this.save)).length,
+    };
+    this.sfx.play(victory ? "victory" : "defeat");
+    this.cb.onSettle?.(summary);
   }
 
   emitHud() {
     const p = this.player;
-    const waveDef = this.currentStage.waves[this.waveIdx] ?? this.currentStage.waves[this.currentStage.waves.length - 1];
-    this.cb.onHudUpdate?.({
-      hp: p.hp,
-      hpTrail: p.hpTrail,
+    this.cb.onHud?.({
+      hp: Math.ceil(p.hp),
       maxHp: p.maxHp,
-      xp: p.xp,
-      xpNext: p.xpNext,
-      level: p.level,
-      rage: p.rage,
-      stageName: this.isEndless ? `无尽 · 第${this.endlessLoop + 1}劫` : this.currentStage.name,
-      wave: this.waveIdx + 1,
-      waveTotal: this.currentStage.waves.length,
-      totalKills: this.totalRunKills,
-      jade: this.meta.jade + this.runJade,
-      combo: this.comboCount,
-      dashCharges: p.dashCharges,
-      skillIds: [...p.skillIds],
-      skillCd: [...p.skillCd],
-      skillMaxCd: [...p.skillMaxCd],
-      chargePct: p.isCharging ? Math.min(1, p.chargeTime / 0.28) : 0,
-      boss:
-        this.bossRef && !this.bossRef.dead
-          ? {
-              name: this.bossRef.name,
-              title: ENEMY_DEFS[this.bossRef.type].title,
-              hp: this.bossRef.hp,
-              maxHp: this.bossRef.maxHp,
-              phase: this.bossRef.bossPhase,
-            }
-          : null,
-      synergies: this.activeSynergies,
-      schoolCounts: this.schoolCounts,
-      autoAttack: this.autoAttack,
+      shield: Math.ceil(p.shield),
+      xp: this.xp,
+      xpNext: this.xpNext,
+      level: this.level,
+      time: Math.floor(this.time),
+      kills: this.kills,
+      combo: this.combo,
+      rage: Math.floor(this.rage),
+      superLeft: +this.superTimer.toFixed(1),
+      hero: this.heroDef,
+      cds: [...this.heroCd],
+      dodgeCd: this.dodgeCd,
+      boss: this.activeBoss && !this.activeBoss.dead ? {
+        type: this.activeBoss.type,
+        name: this.activeBoss.name,
+        hp: Math.ceil(this.activeBoss.hp),
+        maxHp: this.activeBoss.maxHp,
+        enraged: this.activeBoss.enraged,
+      } : null,
+      combos: this.activeCombos.map((c) => c.name),
       muted: this.sfx.muted,
     });
+  }
+
+  // ---------- Rendering (HD-2D 2x sprites + crisp pixel VFX + additive glow) ----------
+  render() {
+    const ctx = this.ctx;
+    ctx.clearRect(0, 0, this.viewW, this.viewH);
+
+    if (this.state === "city") {
+      // Transparent canvas over painted city-bg.webp with rising embers
+      ctx.save();
+      for (const m of this.embers) {
+        ctx.globalAlpha = m.alpha * (0.65 + 0.35 * Math.sin(m.phase));
+        ctx.fillStyle = m.gold ? "#ffdc6b" : "#ff6b33";
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
+
+    const sx = this.shakeTimer > 0 ? (Math.random() - 0.5) * this.shakeAmp * 2 : 0;
+    const sy = this.shakeTimer > 0 ? (Math.random() - 0.5) * this.shakeAmp * 2 : 0;
+    const camLeft = this.camX - this.viewW / 2 + sx;
+    const camTop = this.camY - this.viewH / 2 + sy;
+
+    ctx.save();
+    if (this.zoom !== 1) {
+      ctx.translate(this.viewW / 2, this.viewH / 2);
+      ctx.scale(this.zoom, this.zoom);
+      ctx.translate(-this.viewW / 2, -this.viewH / 2);
+    }
+
+    // 1. Painted stone battlefield
+    ctx.imageSmoothingEnabled = true;
+    this.arena.drawBackground(ctx, camLeft, camTop, this.viewW, this.viewH, this.map.theme, this.time);
+
+    // 2. Map shrines / rifts / enemy telegraphs
+    for (const sh of this.baguaShrines) {
+      const x = sh.x - camLeft;
+      const y = sh.y - camTop;
+      ctx.save();
+      ctx.strokeStyle = sh.cd > 0 ? "rgba(126,247,222,0.22)" : "#7ef7de";
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.ellipse(x, y, sh.r, sh.r * 0.72, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = sh.cd > 0 ? "rgba(60,217,171,0.05)" : "rgba(60,217,171,0.16)";
+      ctx.fill();
+      ctx.restore();
+    }
+    for (const rf of this.rifts) {
+      const x = rf.x - camLeft;
+      const y = rf.y - camTop;
+      const g = ctx.createRadialGradient(x, y, 4, x, y, rf.r);
+      g.addColorStop(0, "rgba(14,4,18,0.85)");
+      g.addColorStop(0.7, "rgba(156,22,52,0.35)");
+      g.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.ellipse(x, y, rf.r, rf.r * 0.72, 0, 0, Math.PI * 2); ctx.fill();
+    }
+    for (const tg of this.telegraphs) {
+      const pct = 1 - tg.timer / tg.maxTimer;
+      const x = tg.x - camLeft;
+      const y = tg.y - camTop;
+      ctx.save();
+      ctx.strokeStyle = tg.kind === "lightning" ? "#ffdc6b" : "#ff4038";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.ellipse(x, y, tg.radius, tg.radius * 0.72, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = tg.kind === "lightning" ? `rgba(255,220,107,${0.12 + pct * 0.25})` : `rgba(255,64,56,${0.14 + pct * 0.28})`;
+      ctx.beginPath(); ctx.ellipse(x, y, tg.radius * pct, tg.radius * 0.72 * pct, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+
+    // 3. Back pixelfx pass
+    this.fx.renderLayers(camLeft, camTop);
+    ctx.imageSmoothingEnabled = false;
+    this.fx.compositeBack(ctx, 0.9);
+    ctx.imageSmoothingEnabled = true;
+
+    // 4. Pickups
+    for (const g of this.pickups) {
+      const gx = g.x - camLeft;
+      const gy = g.y - camTop;
+      ctx.fillStyle = g.kind === "jade" ? "#ffdc6b" : g.kind === "soul" ? "#ff8d33" : "#48e6bc";
+      ctx.beginPath(); ctx.arc(gx, gy - 3, g.kind === "xp" ? 3.2 : 5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#10090c"; ctx.lineWidth = 1; ctx.stroke();
+    }
+
+    // 5. Depth-sorted actors (hero, enemies, allies)
+    const drawList = [];
+    drawList.push({ y: this.player.y, kind: "player" });
+    for (let i = 0; i < this.enemies.length; i++) {
+      if (!this.enemies[i].dead) drawList.push({ y: this.enemies[i].y, kind: "enemy", obj: this.enemies[i] });
+    }
+    for (let i = 0; i < this.allies.length; i++) {
+      drawList.push({ y: this.allies[i].y, kind: "ally", obj: this.allies[i] });
+    }
+    drawList.sort((a, b) => a.y - b.y);
+
+    for (let i = 0; i < drawList.length; i++) {
+      const it = drawList[i];
+      if (it.kind === "player") this.drawPlayer(ctx, camLeft, camTop);
+      else if (it.kind === "enemy") this.drawEnemy(ctx, it.obj, camLeft, camTop);
+      else this.drawAlly(ctx, it.obj, camLeft, camTop);
+    }
+
+    // Orbiting blades visual
+    if (this.player.stats.orbitBlades > 0) {
+      for (let i = 0; i < this.player.stats.orbitBlades; i++) {
+        const a = this.orbitAngle + (i * Math.PI * 2) / this.player.stats.orbitBlades;
+        const bx = this.player.x + Math.cos(a) * 52 - camLeft;
+        const by = this.player.y + Math.sin(a) * 52 * 0.72 - camTop - 10;
+        ctx.save();
+        ctx.translate(bx, by);
+        ctx.rotate(a + Math.PI / 2);
+        ctx.fillStyle = "#9ee3ff";
+        ctx.strokeStyle = "#10090c";
+        ctx.lineWidth = 1.2;
+        ctx.fillRect(-3, -10, 6, 20);
+        ctx.strokeRect(-3, -10, 6, 20);
+        ctx.restore();
+      }
+    }
+
+    // Enemy projectiles
+    for (const pr of this.enemyProjs) {
+      const px = pr.x - camLeft;
+      const py = pr.y - camTop;
+      ctx.fillStyle = pr.caster ? "#ff667a" : "#f5e3c6";
+      ctx.beginPath(); ctx.arc(px, py, pr.radius * 0.75, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#1a0a0c"; ctx.lineWidth = 1.2; ctx.stroke();
+    }
+
+    // 6. Front pixelfx pass (sharp pixels + additive bloom!)
+    ctx.imageSmoothingEnabled = false;
+    this.fx.compositeFront(ctx, 1.0);
+    ctx.imageSmoothingEnabled = true;
+
+    // 7. Ambient motes
+    this.arena.drawAmbientMotes(ctx, camLeft, camTop, this.viewW, this.viewH, this.map.theme);
+
+    // 8. Floating damage numbers (bold outlined)
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const t of this.texts) {
+      const alpha = clamp(t.life / t.maxLife * 1.4, 0, 1);
+      ctx.globalAlpha = alpha;
+      const fs = Math.round(11.5 * t.scale);
+      ctx.font = `900 ${fs}px "Noto Serif SC", serif`;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#14090a";
+      ctx.strokeText(t.text, t.x - camLeft, t.y - camTop);
+      ctx.fillStyle = t.color;
+      ctx.fillText(t.text, t.x - camLeft, t.y - camTop);
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  }
+
+  drawPlayer(ctx, camLeft, camTop) {
+    const p = this.player;
+    const x = p.x - camLeft;
+    const y = p.y - camTop;
+
+    // Super Mode aura
+    if (this.superTimer > 0) {
+      const g = ctx.createRadialGradient(x, y - 12, 4, x, y - 12, 34);
+      g.addColorStop(0, "rgba(255,220,107,0.48)");
+      g.addColorStop(1, "rgba(255,140,36,0)");
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.ellipse(x, y - 6, 34, 24, 0, 0, Math.PI * 2); ctx.fill();
+    }
+    // Shadow
+    ctx.fillStyle = "rgba(0,0,0,0.45)";
+    ctx.beginPath(); ctx.ellipse(x, y, 13, 6, 0, 0, Math.PI * 2); ctx.fill();
+
+    // Shield ring
+    if (p.shield > 0) {
+      ctx.strokeStyle = "rgba(126,247,222,0.8)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.ellipse(x, y - 16, 18, 22, 0, 0, Math.PI * 2); ctx.stroke();
+    }
+
+    const pack = this.atlas.heroes[this.heroDef.id] ?? this.atlas.heroes.xiahoudun;
+    let spr;
+    if (p.pose === "dash") spr = pack.dash[0];
+    else if (p.pose === "slash") spr = pack.slash[0];
+    else if (p.pose === "run") spr = pack.run[Math.floor(p.animTime * 10) % pack.run.length];
+    else spr = pack.idle[Math.floor(p.animTime * 2.5) % pack.idle.length];
+
+    const img = p.hitFlash > 0 ? spr.flash : spr.normal;
+    const dw = spr.w * 0.5;
+    const dh = spr.h * 0.5;
+    ctx.save();
+    ctx.translate(x, y);
+    if (p.facing < 0) ctx.scale(-1, 1);
+    ctx.drawImage(img, -dw / 2, -48, dw, dh);
+    ctx.restore();
+  }
+
+  drawEnemy(ctx, e, camLeft, camTop) {
+    const x = e.x - camLeft;
+    const y = e.y - camTop;
+    if (x < -80 || x > this.viewW + 80 || y < -80 || y > this.viewH + 80) return;
+
+    ctx.fillStyle = "rgba(0,0,0,0.42)";
+    ctx.beginPath(); ctx.ellipse(x, y, e.radius * 0.95, e.radius * 0.45, 0, 0, Math.PI * 2); ctx.fill();
+
+    const frames = this.atlas.entities[e.type] ?? this.atlas.entities.footman;
+    const spr = frames[Math.floor(e.animPhase) % 2];
+    const img = e.hitFlash > 0 ? spr.flash : spr.normal;
+    const dw = spr.w * 0.5;
+    const dh = spr.h * 0.5;
+
+    ctx.save();
+    ctx.translate(x, y);
+    if (e.facing < 0 && !e.isBarrel && !e.isChest) ctx.scale(-1, 1);
+    if (e.chillTimer > 0) ctx.filter = "hue-rotate(140deg) saturate(1.4)";
+    ctx.drawImage(img, -dw / 2, -(spr.h - 8) * 0.5, dw, dh);
+    ctx.restore();
+
+    if (e.state === "windup" && !e.isChest && !e.isBarrel) {
+      ctx.fillStyle = "#ff4733";
+      ctx.fillRect(x - 10, y - dh + 2, 20, 2.5);
+    }
+
+    // Mini HP bar for injured elites/chests/barrels
+    if (!e.isBoss && e.hp < e.maxHp) {
+      const bw = e.isElite || e.isChest ? 30 : 18;
+      const by = y - dh + 6;
+      ctx.fillStyle = "rgba(0,0,0,0.65)";
+      ctx.fillRect(x - bw / 2, by, bw, 3);
+      ctx.fillStyle = e.isChest ? "#ffdc6b" : e.isElite ? "#ff9b42" : "#e63b2e";
+      ctx.fillRect(x - bw / 2, by, bw * clamp(e.hp / e.maxHp, 0, 1), 3);
+    }
+  }
+
+  drawAlly(ctx, a, camLeft, camTop) {
+    const x = a.x - camLeft;
+    const y = a.y - camTop;
+    const key = a.kind === "wolf" ? "ally_wolf" : a.kind === "archer" ? "ally_archer" : "ally_spirit";
+    const frames = this.atlas.entities[key] ?? this.atlas.entities.ally_spirit;
+    const spr = frames[Math.floor(a.animPhase) % 2];
+    const dw = spr.w * 0.5;
+    const dh = spr.h * 0.5;
+    ctx.save();
+    ctx.globalAlpha = 0.9;
+    ctx.drawImage(spr.normal, x - dw / 2, y - (spr.h - 8) * 0.5, dw, dh);
+    ctx.restore();
   }
 }
