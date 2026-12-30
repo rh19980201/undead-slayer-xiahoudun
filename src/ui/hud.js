@@ -1,7 +1,7 @@
-// V4.0 Forced-Landscape Battle HUD matching策划案 Section 14
-// Touch virtual joystick, radial non-overlapping action orbs, winged Boss bar,
-// war-scroll Level-Up cards (golden Evo badge), Pause overlay, and 10-metric Settlement.
-import { getHeroPortraitUrl, getBossPortraitInfo } from "../render/sprites.js";
+// V4.1 Forced-Landscape Battle HUD featuring real hand-painted circular skill orbs,
+// chibi hero & boss portraits, touch joystick, Level-Up war-scroll cards with painted icons,
+// Pause overlay, and 10-metric Settlement.
+import { getHeroPortraitUrl, getBossPortraitInfo, getSkillIconUrl, SKILL_ICONS } from "../render/sprites.js";
 import { RARITIES } from "../data/equipment.js";
 import { writeSave } from "../data/save.js";
 
@@ -10,9 +10,6 @@ function fmtTime(sec) {
   const s = sec % 60;
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
-
-const ICON_ATK = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M20.5 3.5l-9 11-2-2 11-9zM7 13l4 4-6 4 2-8z"/></svg>`;
-const ICON_DODGE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 12h11m-4-4l4 4-4 4M18 6v12"/></svg>`;
 
 export class HudManager {
   constructor(root, engine, callbacks = {}) {
@@ -24,7 +21,7 @@ export class HudManager {
     this.toastEl = null;
     this.toastTimer = null;
     this.joyActiveId = null;
-    this.lastHeroId = null;
+    this.lastHeroKey = null;
   }
 
   mount() {
@@ -33,7 +30,7 @@ export class HudManager {
     this.el.className = "hud-root";
     this.el.innerHTML = `
       <div class="hud-tl">
-        <div class="hud-portrait-frame"><img id="hud-hero-img" alt="武将" /></div>
+        <div class="hud-portrait-frame chibi-frame"><img id="hud-hero-img" alt="武将" /></div>
         <div class="hud-bars">
           <div class="hud-name-row">
             <span id="hud-hero-name">夏侯惇</span>
@@ -57,7 +54,7 @@ export class HudManager {
           <div class="xp-track"><div class="xp-fill" id="hud-xp-fill" style="width:0%"></div></div>
         </div>
         <div class="boss-bar-wrap hidden" id="hud-boss-wrap">
-          <img class="boss-mini-img" id="hud-boss-img" alt="BOSS" />
+          <img class="boss-mini-img chibi-frame" id="hud-boss-img" alt="BOSS" />
           <div class="boss-track-col">
             <div class="boss-label"><span id="hud-boss-name">魔化张角</span><span id="hud-boss-hp">1400/1400</span></div>
             <div class="boss-hp-track"><div class="boss-hp-fill" id="hud-boss-fill" style="width:100%"></div></div>
@@ -80,12 +77,35 @@ export class HudManager {
       </div>
 
       <div class="hud-br">
-        <button class="action-orb orb-atk" id="orb-atk" aria-label="普攻">${ICON_ATK}<span class="orb-label">斩</span></button>
-        <button class="action-orb orb-s1" id="orb-s1"><span class="orb-key">1</span><span id="ic-s1"></span><span class="orb-cd-mask hidden" id="cd-s1"></span></button>
-        <button class="action-orb orb-s2" id="orb-s2"><span class="orb-key">2</span><span id="ic-s2"></span><span class="orb-cd-mask hidden" id="cd-s2"></span></button>
-        <button class="action-orb orb-s3" id="orb-s3"><span class="orb-key">3</span><span id="ic-s3"></span><span class="orb-cd-mask hidden" id="cd-s3"></span></button>
-        <button class="action-orb orb-dodge" id="orb-dodge">${ICON_DODGE}<span class="orb-label">闪</span><span class="orb-cd-mask hidden" id="cd-dodge"></span></button>
-        <button class="action-orb orb-ult" id="orb-ult"><span class="orb-key">4</span><span id="ic-ult"></span><span class="orb-label" id="ult-lbl">25%</span></button>
+        <button class="action-orb orb-atk" id="orb-atk" aria-label="普攻">
+          <img class="orb-icon-img" src="${SKILL_ICONS.atk}" alt="斩" />
+          <span class="orb-label">斩</span>
+        </button>
+        <button class="action-orb orb-s1" id="orb-s1" aria-label="技能一">
+          <img class="orb-icon-img" id="ic-s1" alt="技1" />
+          <span class="orb-key">1</span>
+          <span class="orb-cd-mask hidden" id="cd-s1"></span>
+        </button>
+        <button class="action-orb orb-s2" id="orb-s2" aria-label="技能二">
+          <img class="orb-icon-img" id="ic-s2" alt="技2" />
+          <span class="orb-key">2</span>
+          <span class="orb-cd-mask hidden" id="cd-s2"></span>
+        </button>
+        <button class="action-orb orb-s3" id="orb-s3" aria-label="技能三">
+          <img class="orb-icon-img" id="ic-s3" alt="技3" />
+          <span class="orb-key">3</span>
+          <span class="orb-cd-mask hidden" id="cd-s3"></span>
+        </button>
+        <button class="action-orb orb-dodge" id="orb-dodge" aria-label="闪避">
+          <img class="orb-icon-img" src="${SKILL_ICONS.dodge}" alt="闪" />
+          <span class="orb-label">闪</span>
+          <span class="orb-cd-mask hidden" id="cd-dodge"></span>
+        </button>
+        <button class="action-orb orb-ult" id="orb-ult" aria-label="无双大招">
+          <img class="orb-icon-img" id="ic-ult" src="${SKILL_ICONS.ult}" alt="无双" />
+          <span class="orb-key">4</span>
+          <span class="orb-label" id="ult-lbl">25%</span>
+        </button>
       </div>
     `;
     this.root.appendChild(this.el);
@@ -105,7 +125,7 @@ export class HudManager {
     this.el.querySelector("#orb-ult").addEventListener("pointerdown", (e) => { e.preventDefault(); this.engine.triggerUlt(); });
 
     this.bindJoystick();
-    this.lastHeroId = null;
+    this.lastHeroKey = null;
   }
 
   unmount() {
@@ -155,18 +175,20 @@ export class HudManager {
 
   update(d) {
     if (!this.el) return;
-    if (this.lastHeroId !== d.hero.id) {
-      this.lastHeroId = d.hero.id;
-      this.el.querySelector("#hud-hero-img").src = getHeroPortraitUrl(d.hero.id);
+    const skinId = this.engine.save.heroSkin || "default";
+    const heroKey = `${d.hero.id}_${skinId}`;
+    if (this.lastHeroKey !== heroKey) {
+      this.lastHeroKey = heroKey;
+      this.el.querySelector("#hud-hero-img").src = getHeroPortraitUrl(d.hero.id, skinId);
       this.el.querySelector("#hud-hero-name").textContent = d.hero.name;
       for (let i = 0; i < 3; i++) {
-        const ic = this.el.querySelector(`#ic-s${i + 1}`);
-        ic.innerHTML = d.hero.skills[i]?.icon ?? "";
-        ic.style.color = d.hero.skills[i]?.color ?? "#ffdc6b";
+        const sk = d.hero.skills[i];
+        const img = this.el.querySelector(`#ic-s${i + 1}`);
+        img.src = sk?.iconUrl ?? getSkillIconUrl(sk?.id);
+        img.alt = sk?.name ?? `技${i + 1}`;
       }
-      const ultIc = this.el.querySelector("#ic-ult");
-      ultIc.innerHTML = d.hero.ultimate?.icon ?? "";
-      ultIc.style.color = "#ffdc6b";
+      const ultImg = this.el.querySelector("#ic-ult");
+      ultImg.src = d.hero.ultimate?.iconUrl ?? getSkillIconUrl(d.hero.ultimate?.id);
     }
 
     this.el.querySelector("#hud-hp-num").textContent = `${d.hp}/${d.maxHp}${d.shield > 0 ? `+${d.shield}` : ""}`;
@@ -224,7 +246,7 @@ export class HudManager {
       const info = getBossPortraitInfo(d.boss.type);
       const bi = this.el.querySelector("#hud-boss-img");
       bi.src = info.src;
-      bi.className = `boss-mini-img ${info.cls}`;
+      bi.className = `boss-mini-img chibi-frame ${info.cls}`;
       this.el.querySelector("#hud-boss-name").textContent = `${d.boss.name}${d.boss.enraged ? "·狂暴" : ""}`;
       this.el.querySelector("#hud-boss-hp").textContent = `${d.boss.hp}/${d.boss.maxHp}`;
       this.el.querySelector("#hud-boss-fill").style.width = `${Math.max(0, (d.boss.hp / d.boss.maxHp) * 100)}%`;
@@ -287,10 +309,16 @@ export class HudManager {
       const isEvo = c.kind === "evo";
       const badge = isEvo ? "★ 技能进化!" : c.kind === "active" ? `主动 · Lv.${(c.lv ?? 0) + 1}` : `被动 · Lv.${(c.lv ?? 0) + 1}`;
       const desc = isEvo ? c.def.desc : c.def.desc((c.lv ?? 0) + 1);
+      const iconUrl = isEvo ? SKILL_ICONS.ult : getSkillIconUrl(c.def.id || c.def.school, c.kind === "passive");
       return `
         <button class="scroll-card ${isEvo ? "evo" : ""}" data-pick="${idx}">
-          <span class="scroll-badge">${badge}</span>
-          <div class="scroll-title">${c.def.name}</div>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <img class="scroll-icon-img" src="${iconUrl}" alt="${c.def.name}" />
+            <div>
+              <span class="scroll-badge">${badge}</span>
+              <div class="scroll-title">${c.def.name}</div>
+            </div>
+          </div>
           <div class="scroll-desc">${desc}</div>
           <div style="font-size:10px;color:var(--gold)">按 [${idx + 1}] 或点击选择</div>
         </button>

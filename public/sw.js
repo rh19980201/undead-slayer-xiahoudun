@@ -1,7 +1,7 @@
 // Offline-ready Service Worker for 《幽冥三国》V4.0
 // Network-first for HTML navigations (prevents stale hashed bundle refs after deploy),
 // cache-first for static immutable art & hashed assets.
-const CACHE = "youming-sanguo-v4.0.1";
+const CACHE = "youming-sanguo-v4.1";
 const PRECACHE = [
   "./",
   "./index.html",

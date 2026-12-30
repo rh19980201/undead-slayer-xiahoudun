@@ -37,6 +37,16 @@ export const SHOP_ITEMS = [
   { id: "sh_gear_leg", name: "随机传说装备", costType: "jade", cost: 220, grantGear: "legendary" },
 ];
 
+export const HERO_SKINS = [
+  { id: "default", name: "默认装", desc: "铁血玄甲 · 红披风" },
+  { id: "hero", name: "英豪甲", desc: "苍蓝鳞铠 · 虎啸战袍" },
+  { id: "dragon", name: "龙胆铠", desc: "青龙战衣 · 翡翠护肩" },
+  { id: "chitu", name: "赤兔将军", desc: "银白战甲 · 轻骑锐锋" },
+  { id: "taoist", name: "魔道法袍", desc: "紫电道袍 · 幽冥符纹" },
+  { id: "youth", name: "少年装", desc: "斗笠行侠 · 疾风劲装" },
+  { id: "overlord", name: "霸王甲", desc: "玄铁赤金 · 鬼神重铠" },
+];
+
 function createDefaultSave() {
   const wpn = createEquipmentInstance(EQUIP_TEMPLATES.find((t) => t.name === "赤焰龙魂剑") ?? EQUIP_TEMPLATES[0], 0);
   const helm = createEquipmentInstance(EQUIP_TEMPLATES.find((t) => t.slot === "helm" && t.rarity === "uncommon"), 0);
@@ -51,6 +61,7 @@ function createDefaultSave() {
     version: 4,
     currencies: { gold: 1200, soulStone: 180, iron: 30, heroSoul: 20, jade: 120 },
     selectedHero: "xiahoudun",
+    heroSkin: "default",
     selectedMap: 0,
     selectedMode: "normal",
     unlockAllHeroes: false,

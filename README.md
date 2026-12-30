@@ -1,12 +1,17 @@
-# 《幽冥三国》V4.0 — 强制横屏离线动作割草手游
+# 《幽冥三国》V4.1 — 手绘Q版强制横屏离线动作割草手游
 
-暗黑水墨鎏金国风 × 强制 16:9+ 横屏单机动作割草 RPG，融合《亡灵杀手：夏侯惇》的爽快操作手感与《吸血鬼幸存者》的肉鸽构筑体系，搭载 **70 款经验证无人物残影的 [`patch-gg/pixelfx`](https://github.com/patch-gg/pixelfx) 纯代码粒子特效**，支持 **浏览器/PWA 在线直玩** 与 **签名离线 Android APK 安装包**（零联网权限、零账号登录、100% 本地存档）。
+暗黑水墨鎏金国风 × 强制 16:9+ 横屏单机动作割草 RPG，融合《亡灵杀手：夏侯惇》的爽快操作手感与《吸血鬼幸存者》的肉鸽构筑体系，搭载 **55 张厚涂手绘 Q 版透明 WebP 美术素材** 与 **70 款经验证无人物残影的 [`patch-gg/pixelfx`](https://github.com/patch-gg/pixelfx) 纯代码粒子特效**，支持 **浏览器/PWA 在线直玩** 与 **签名离线 Android APK 安装包**（零联网权限、零账号登录、100% 本地存档）。
 
 - **在线试玩（GitHub Pages / 横屏 PWA）**：https://rh19980201.github.io/undead-slayer-xiahoudun/
-- **离线 Android APK 下载（Releases）**：https://github.com/rh19980201/undead-slayer-xiahoudun/releases/tag/v4.0.0
+- **离线 Android APK 下载（Releases）**：https://github.com/rh19980201/undead-slayer-xiahoudun/releases/tag/v4.1.0
 - **开源仓库**：https://github.com/rh19980201/undead-slayer-xiahoudun
 
 > 架构说明：战斗手感设计（自动索敌普攻、突进冲锋、0ms 翻滚取消、极限闪避子弹时间、8 秒「无双觉醒」爆发形态）参考了三国动作手游常见实践，所有代码、美术与特效均独立编写或来自 MIT 开源项目 `patch-gg/pixelfx`。
+
+## V4.1 手绘Q版美术与打击感升级
+
+- **55 张厚涂手绘 Q 版素材**：实装 4 大名将立绘与战斗形象、7 套夏侯惇装扮外观（可局内实时换装同步）、12 种三国兵种与魔化首领、15 款圆形技能图标、6 款手绘神兵图标与 5 张章节选关原画卡片。
+- **动态打击感增强**：新增程序化骨骼呼吸、奔跑弹跳倾斜与受击挤压动效，配合残影冲刺与半月剑气斩痕，全面提升割草反馈。
 
 ## 核心内容（V4.0 可扩展架构）
 

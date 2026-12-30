@@ -4,7 +4,7 @@
 // Spatial-Hash optimized for 70-110 simultaneous enemies + 70 verified patch-gg/pixelfx VFX.
 
 import { ArenaRenderer, ARENA_W, ARENA_H, ARENA_WALL } from "../render/arena.js";
-import { getSpriteAtlas } from "../render/sprites.js";
+import { getChibiSprite, preloadChibiSprites } from "../render/sprites.js";
 import { FxManager } from "../vfx/fxManager.js";
 import { PALETTES } from "../vfx/catalog.js";
 import { SoundEngine } from "../audio/sfx.js";
@@ -77,7 +77,7 @@ export class GameEngine {
     this.arenaW = ARENA_W;
     this.arenaH = ARENA_H;
     this.arena = new ArenaRenderer();
-    this.atlas = getSpriteAtlas();
+    preloadChibiSprites();
     this.sfx = new SoundEngine();
     this.sfx.muted = Boolean(save.muted);
 
@@ -171,6 +171,9 @@ export class GameEngine {
     this.pickups = [];
     this.allies = [];
     this.texts = [];
+    this.slashArcs = [];
+    this.dashGhosts = [];
+    this.ghostTick = 0;
     this.delayedTasks = [];
     this.baguaShrines = [];
     this.rifts = [];
@@ -483,6 +486,8 @@ export class GameEngine {
     p.pose = "slash";
     p.poseTimer = 0.22;
     this.addRage(10);
+    const arcColor = { xiahoudun: "#ff8d33", zhaoyun: "#62c5ff", guanyu: "#3cd9ab", zhugeliang: "#ffdc6b" }[this.heroDef.id] ?? "#ffdc6b";
+    this.spawnSlashArc(p.x, p.y - 14, p.aimAngle, slot === 0 ? 58 : 48, arcColor, 0.28, true);
     sk.cast(this, p);
     this.recordSkillDmg(sk.name, 0);
 
@@ -506,6 +511,8 @@ export class GameEngine {
     this.player.pose = "slash";
     this.player.poseTimer = 0.45;
     this.player.invulnTimer = Math.max(this.player.invulnTimer, 0.9);
+    this.spawnSlashArc(this.player.x, this.player.y - 16, this.player.aimAngle, 92, "#ffdc6b", 0.42, true);
+    this.spawnSlashArc(this.player.x, this.player.y - 16, this.player.aimAngle + Math.PI, 88, "#ff4838", 0.42, true);
     this.cb.onToast?.("无双觉醒!", `${this.heroDef.ultimate.name} · 全属性暴涨 8 秒`);
     this.heroDef.ultimate.cast(this, this.player);
     this.emitHud();
@@ -606,6 +613,10 @@ export class GameEngine {
     const superAtk = this.superTimer > 0 ? 1.25 : 1;
     const baguaAtk = this.baguaBuffTimer > 0 ? 1.18 : 1;
     const dmg = p.stats.atk * superAtk * baguaAtk * (this.attackStep === 2 ? 1.38 : 1.0);
+    const basicArcCol = { cleave: "#ffdc6b", spear: "#62c5ff", wave: "#3cd9ab", talisman: "#b778ff" }[this.heroDef.basicType] ?? "#ffdc6b";
+    if (this.heroDef.basicType !== "talisman") {
+      this.spawnSlashArc(p.x, p.y - 14, ang, this.attackStep === 2 ? 52 : 40, basicArcCol, 0.2, this.attackStep === 2);
+    }
 
     if (this.heroDef.basicType === "cleave") {
       const fx = this.attackStep === 2 ? "melee/heavy-cleave" : this.attackStep === 1 ? "melee/double-slash" : "melee/sword-slash";
@@ -772,6 +783,13 @@ export class GameEngine {
 
     if (p.dashTimer > 0) {
       p.dashTimer -= rawDt;
+      this.ghostTick -= rawDt;
+      if (this.ghostTick <= 0) {
+        this.ghostTick = 0.04;
+        const heroKey = this.heroDef.id === "xiahoudun" ? `skin_${this.save.heroSkin || "default"}` : `hero_${this.heroDef.id}`;
+        this.dashGhosts.push({ x: p.x, y: p.y, facing: p.facing, key: heroKey, life: 0.24, maxLife: 0.24 });
+        if (this.dashGhosts.length > 6) this.dashGhosts.shift();
+      }
       p.x = clamp(p.x + p.dashVx * rawDt, WALL_PAD, ARENA_W - WALL_PAD);
       p.y = clamp(p.y + p.dashVy * rawDt, WALL_PAD, ARENA_H - WALL_PAD);
       return;
@@ -1767,6 +1785,11 @@ export class GameEngine {
     }
   }
 
+  spawnSlashArc(x, y, angle, radius = 44, color = "#ffdc6b", life = 0.22, wide = false) {
+    if (this.slashArcs.length > 14) this.slashArcs.shift();
+    this.slashArcs.push({ x, y, angle, radius, color, life, maxLife: life, wide });
+  }
+
   updateTexts(dt) {
     for (let i = this.texts.length - 1; i >= 0; i--) {
       const t = this.texts[i];
@@ -1774,6 +1797,14 @@ export class GameEngine {
       t.y += t.vy * dt;
       t.vy *= 0.94;
       if (t.life <= 0) this.texts.splice(i, 1);
+    }
+    for (let i = this.slashArcs.length - 1; i >= 0; i--) {
+      this.slashArcs[i].life -= dt;
+      if (this.slashArcs[i].life <= 0) this.slashArcs.splice(i, 1);
+    }
+    for (let i = this.dashGhosts.length - 1; i >= 0; i--) {
+      this.dashGhosts[i].life -= dt;
+      if (this.dashGhosts[i].life <= 0) this.dashGhosts.splice(i, 1);
     }
   }
 
@@ -1977,11 +2008,55 @@ export class GameEngine {
     }
     drawList.sort((a, b) => a.y - b.y);
 
+    // Dash ghost afterimages
+    for (const gh of this.dashGhosts) {
+      const gspr = getChibiSprite(gh.key);
+      if (!gspr.ready) continue;
+      const gx = gh.x - camLeft;
+      const gy = gh.y - camTop;
+      const th = 44;
+      const tw = th * (gspr.w / gspr.h);
+      const flipX = (gh.facing < 0 ? -1 : 1) * (gspr.flipNative ? -1 : 1);
+      ctx.save();
+      ctx.globalAlpha = (gh.life / gh.maxLife) * 0.42;
+      ctx.translate(gx, gy);
+      ctx.scale(flipX, 1);
+      ctx.drawImage(gspr.flash || gspr.normal, -tw / 2, -th, tw, th);
+      ctx.restore();
+    }
+
     for (let i = 0; i < drawList.length; i++) {
       const it = drawList[i];
       if (it.kind === "player") this.drawPlayer(ctx, camLeft, camTop);
       else if (it.kind === "enemy") this.drawEnemy(ctx, it.obj, camLeft, camTop);
       else this.drawAlly(ctx, it.obj, camLeft, camTop);
+    }
+
+    // Luminous painted crescent slash arcs
+    for (const arc of this.slashArcs) {
+      const t = arc.life / arc.maxLife;
+      const ax = arc.x - camLeft;
+      const ay = arc.y - camTop;
+      const sweep = arc.wide ? Math.PI * 0.96 : Math.PI * 0.78;
+      const r = arc.radius * (1.06 - t * 0.14);
+      ctx.save();
+      ctx.translate(ax, ay);
+      ctx.rotate(arc.angle);
+      ctx.globalCompositeOperation = "lighter";
+      ctx.lineCap = "round";
+      ctx.globalAlpha = t * 0.48;
+      ctx.strokeStyle = arc.color;
+      ctx.lineWidth = (arc.wide ? 14 : 9) * t;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, -sweep / 2, sweep / 2);
+      ctx.stroke();
+      ctx.globalAlpha = t * 0.9;
+      ctx.strokeStyle = "#fff8dc";
+      ctx.lineWidth = (arc.wide ? 5.5 : 3.5) * t;
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 2, -sweep * 0.44, sweep * 0.44);
+      ctx.stroke();
+      ctx.restore();
     }
 
     // Orbiting blades visual
@@ -2044,71 +2119,135 @@ export class GameEngine {
 
     // Super Mode aura
     if (this.superTimer > 0) {
-      const g = ctx.createRadialGradient(x, y - 12, 4, x, y - 12, 34);
-      g.addColorStop(0, "rgba(255,220,107,0.48)");
+      const g = ctx.createRadialGradient(x, y - 12, 4, x, y - 12, 38);
+      g.addColorStop(0, "rgba(255,220,107,0.52)");
       g.addColorStop(1, "rgba(255,140,36,0)");
       ctx.fillStyle = g;
-      ctx.beginPath(); ctx.ellipse(x, y - 6, 34, 24, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(x, y - 6, 38, 24, 0, 0, Math.PI * 2); ctx.fill();
     }
-    // Shadow
-    ctx.fillStyle = "rgba(0,0,0,0.45)";
-    ctx.beginPath(); ctx.ellipse(x, y, 13, 6, 0, 0, Math.PI * 2); ctx.fill();
+    // Ground contact shadow
+    ctx.fillStyle = "rgba(0,0,0,0.48)";
+    ctx.beginPath(); ctx.ellipse(x, y, 16, 6.5, 0, 0, Math.PI * 2); ctx.fill();
 
     // Shield ring
     if (p.shield > 0) {
-      ctx.strokeStyle = "rgba(126,247,222,0.8)";
-      ctx.lineWidth = 1.6;
-      ctx.beginPath(); ctx.ellipse(x, y - 16, 18, 22, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = "rgba(126,247,222,0.85)";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.ellipse(x, y - 18, 20, 24, 0, 0, Math.PI * 2); ctx.stroke();
     }
 
-    const pack = this.atlas.heroes[this.heroDef.id] ?? this.atlas.heroes.xiahoudun;
-    let spr;
-    if (p.pose === "dash") spr = pack.dash[0];
-    else if (p.pose === "slash") spr = pack.slash[0];
-    else if (p.pose === "run") spr = pack.run[Math.floor(p.animTime * 10) % pack.run.length];
-    else spr = pack.idle[Math.floor(p.animTime * 2.5) % pack.idle.length];
+    const heroKey = this.heroDef.id === "xiahoudun" ? `skin_${this.save.heroSkin || "default"}` : `hero_${this.heroDef.id}`;
+    const spr = getChibiSprite(heroKey);
+    if (!spr.ready) return;
+
+    const targetH = 44;
+    const dw = targetH * (spr.w / spr.h);
+    const dh = targetH;
+    const flipX = (p.facing < 0 ? -1 : 1) * (spr.flipNative ? -1 : 1);
+
+    // Skeletal procedural motion: idle breathe, run hop/tilt, slash lunge/squash, dash stretch
+    let ox = 0;
+    let oy = 0;
+    let sx = 1;
+    let sy = 1;
+    let rot = 0;
+    if (p.pose === "run") {
+      const s = Math.sin(p.animTime * 13);
+      oy = -Math.abs(s) * 4.2;
+      rot = s * 0.085;
+      sy = 1 + Math.abs(s) * 0.04;
+      sx = 1 - Math.abs(s) * 0.03;
+    } else if (p.pose === "slash") {
+      ox = p.facing * 5;
+      sx = 1.15;
+      sy = 0.89;
+      rot = p.facing * 0.09;
+    } else if (p.pose === "dash") {
+      sx = 1.18;
+      sy = 0.86;
+      rot = p.facing * 0.16;
+    } else {
+      const b = Math.sin(p.animTime * 4.2);
+      sy = 1 + b * 0.032;
+      sx = 1 - b * 0.018;
+    }
 
     const img = p.hitFlash > 0 ? spr.flash : spr.normal;
-    const dw = spr.w * 0.5;
-    const dh = spr.h * 0.5;
     ctx.save();
-    ctx.translate(x, y);
-    if (p.facing < 0) ctx.scale(-1, 1);
-    ctx.drawImage(img, -dw / 2, -48, dw, dh);
+    ctx.translate(x + ox, y + oy);
+    ctx.rotate(rot);
+    ctx.scale(flipX * sx, sy);
+    ctx.drawImage(img, -dw / 2, -dh, dw, dh);
     ctx.restore();
   }
 
   drawEnemy(ctx, e, camLeft, camTop) {
     const x = e.x - camLeft;
     const y = e.y - camTop;
-    if (x < -80 || x > this.viewW + 80 || y < -80 || y > this.viewH + 80) return;
+    if (x < -90 || x > this.viewW + 90 || y < -90 || y > this.viewH + 90) return;
 
-    ctx.fillStyle = "rgba(0,0,0,0.42)";
-    ctx.beginPath(); ctx.ellipse(x, y, e.radius * 0.95, e.radius * 0.45, 0, 0, Math.PI * 2); ctx.fill();
-
-    const frames = this.atlas.entities[e.type] ?? this.atlas.entities.footman;
-    const spr = frames[Math.floor(e.animPhase) % 2];
-    const img = e.hitFlash > 0 ? spr.flash : spr.normal;
-    const dw = spr.w * 0.5;
-    const dh = spr.h * 0.5;
-
-    ctx.save();
-    ctx.translate(x, y);
-    if (e.facing < 0 && !e.isBarrel && !e.isChest) ctx.scale(-1, 1);
-    if (e.chillTimer > 0) ctx.filter = "hue-rotate(140deg) saturate(1.4)";
-    ctx.drawImage(img, -dw / 2, -(spr.h - 8) * 0.5, dw, dh);
-    ctx.restore();
-
-    if (e.state === "windup" && !e.isChest && !e.isBarrel) {
-      ctx.fillStyle = "#ff4733";
-      ctx.fillRect(x - 10, y - dh + 2, 20, 2.5);
+    // Pulsing crimson/gold ground aura beneath Bosses
+    if (e.isBoss) {
+      const pulse = 0.88 + Math.sin(this.elapsed * (e.enraged ? 12 : 5)) * 0.12;
+      const g = ctx.createRadialGradient(x, y - 4, 6, x, y - 4, 42 * pulse);
+      g.addColorStop(0, e.enraged ? "rgba(255,48,68,0.52)" : "rgba(232,140,42,0.4)");
+      g.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.ellipse(x, y - 2, 42 * pulse, 20 * pulse, 0, 0, Math.PI * 2); ctx.fill();
     }
 
-    // Mini HP bar for injured elites/chests/barrels
+    ctx.fillStyle = "rgba(0,0,0,0.44)";
+    ctx.beginPath(); ctx.ellipse(x, y, e.radius * 1.15, e.radius * 0.45, 0, 0, Math.PI * 2); ctx.fill();
+
+    const spr = getChibiSprite(e.type);
+    if (!spr.ready) return;
+
+    let targetH = 34;
+    if (e.isBoss) targetH = e.type === "lubu" ? 72 : 66;
+    else if (e.type === "catapult" || e.type === "cavalry") targetH = 48;
+    else if (e.type === "general" || e.type === "elite_shield" || e.type === "elite_warlock") targetH = 44;
+    else if (e.type === "brute") targetH = 42;
+    else if (e.isBarrel || e.isChest) targetH = 28;
+    else if (e.type === "spearman" || e.type === "shield") targetH = 37;
+
+    const dw = targetH * (spr.w / spr.h);
+    const dh = targetH;
+    const isStatic = e.isBarrel || e.isChest;
+    const flipX = isStatic ? 1 : (e.facing < 0 ? -1 : 1) * (spr.flipNative ? -1 : 1);
+
+    let oy = 0;
+    let rot = 0;
+    let sx = 1;
+    let sy = 1;
+    if (!isStatic) {
+      const s = Math.sin(e.animPhase * 1.8);
+      oy = -Math.abs(s) * (e.isBoss ? 2.8 : 3.2);
+      rot = s * (e.type === "catapult" ? 0.025 : 0.065);
+      if (e.state === "windup") {
+        sy = 0.9;
+        sx = 1.1;
+      }
+    }
+
+    const img = e.hitFlash > 0 ? spr.flash : spr.normal;
+    ctx.save();
+    ctx.translate(x, y + oy);
+    ctx.rotate(rot);
+    ctx.scale(flipX * sx, sy);
+    if (e.chillTimer > 0) ctx.filter = "hue-rotate(155deg) saturate(1.4)";
+    ctx.drawImage(img, -dw / 2, -dh, dw, dh);
+    ctx.restore();
+
+    if (e.state === "windup" && !isStatic) {
+      ctx.fillStyle = "#ff4733";
+      ctx.fillRect(x - 10, y - dh - 4, 20, 2.5);
+    }
+
+    // Mini HP bar for injured elites/chests/barrels/regular foes
     if (!e.isBoss && e.hp < e.maxHp) {
-      const bw = e.isElite || e.isChest ? 30 : 18;
-      const by = y - dh + 6;
-      ctx.fillStyle = "rgba(0,0,0,0.65)";
+      const bw = e.isElite || e.isChest ? 32 : 20;
+      const by = y - dh - 2;
+      ctx.fillStyle = "rgba(0,0,0,0.68)";
       ctx.fillRect(x - bw / 2, by, bw, 3);
       ctx.fillStyle = e.isChest ? "#ffdc6b" : e.isElite ? "#ff9b42" : "#e63b2e";
       ctx.fillRect(x - bw / 2, by, bw * clamp(e.hp / e.maxHp, 0, 1), 3);
@@ -2119,13 +2258,16 @@ export class GameEngine {
     const x = a.x - camLeft;
     const y = a.y - camTop;
     const key = a.kind === "wolf" ? "ally_wolf" : a.kind === "archer" ? "ally_archer" : "ally_spirit";
-    const frames = this.atlas.entities[key] ?? this.atlas.entities.ally_spirit;
-    const spr = frames[Math.floor(a.animPhase) % 2];
-    const dw = spr.w * 0.5;
-    const dh = spr.h * 0.5;
+    const spr = getChibiSprite(key);
+    if (!spr.ready) return;
+    const targetH = a.kind === "wolf" ? 28 : 38;
+    const dw = targetH * (spr.w / spr.h);
+    const dh = targetH;
+    const oy = -Math.abs(Math.sin(a.animPhase)) * 3;
     ctx.save();
-    ctx.globalAlpha = 0.9;
-    ctx.drawImage(spr.normal, x - dw / 2, y - (spr.h - 8) * 0.5, dw, dh);
+    ctx.globalAlpha = 0.88;
+    if (a.kind !== "wolf") ctx.filter = "hue-rotate(120deg) saturate(1.5) brightness(1.15)";
+    ctx.drawImage(spr.normal, x - dw / 2, y + oy - dh, dw, dh);
     ctx.restore();
   }
 }

@@ -1,7 +1,7 @@
 // Compact landscape PixelFX Lab embedded inside the 百技图鉴 modal — 70 verified pure effects!
 import { FxManager } from "../vfx/fxManager.js";
 import { FX_CATALOG, FX_CATEGORIES, FX_IDS, PALETTES } from "../vfx/catalog.js";
-import { getSpriteAtlas } from "../render/sprites.js";
+import { getChibiSprite, preloadChibiSprites } from "../render/sprites.js";
 
 const LAB_W = 280;
 const LAB_H = 160;
@@ -25,8 +25,8 @@ export class VfxLab {
     this.selectedCat = "全部";
     this.selectedPal = "CRIMSON_BLADE";
     this.comboIdx = 0;
-    this.atlas = getSpriteAtlas();
     this.heroId = "xiahoudun";
+    preloadChibiSprites();
   }
 
   setHero(heroId) {
@@ -195,9 +195,12 @@ export class VfxLab {
     this.fx.compositeBack(ctx, 0.9);
     ctx.imageSmoothingEnabled = true;
 
-    const pack = this.atlas.heroes[this.heroId] ?? this.atlas.heroes.xiahoudun;
-    const spr = pack.idle[0];
-    ctx.drawImage(spr.normal, Math.floor(LAB_W / 2 - spr.w * 0.25), fy - 48, spr.w * 0.5, spr.h * 0.5);
+    const spr = getChibiSprite(`hero_${this.heroId}`);
+    if (spr.ready) {
+      const th = 56;
+      const tw = th * (spr.w / spr.h);
+      ctx.drawImage(spr.normal, Math.floor(LAB_W / 2 - tw / 2), fy - th, tw, th);
+    }
 
     ctx.imageSmoothingEnabled = false;
     this.fx.compositeFront(ctx, 1.0);

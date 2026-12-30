@@ -7,8 +7,8 @@ import {
   getEnhanceCost, getDismantleValue, reforgeItem, mergeNextRarity,
   createEquipmentInstance, EQUIP_TEMPLATES,
 } from "../data/equipment.js";
-import { TALENTS, ACHIEVEMENTS, SHOP_ITEMS, writeSave, exportSaveJson, importSaveJson, getHeroFinalStats } from "../data/save.js";
-import { getSpriteAtlas, getHeroPortraitUrl, getBossPortraitInfo } from "../render/sprites.js";
+import { TALENTS, ACHIEVEMENTS, SHOP_ITEMS, HERO_SKINS, writeSave, exportSaveJson, importSaveJson, getHeroFinalStats } from "../data/save.js";
+import { getHeroSpriteUrl, getHeroPortraitUrl, getBossPortraitInfo, getSkillIconUrl, WEAPON_ICONS, SKILL_ICONS } from "../render/sprites.js";
 import { VfxLab } from "./vfxLab.js";
 
 function fmtTime(sec) {
@@ -40,7 +40,6 @@ export class CityManager {
     this.save = save;
     this.engine = engine;
     this.cb = callbacks;
-    this.atlas = getSpriteAtlas();
     this.vfxLab = new VfxLab();
 
     this.el = null;
@@ -117,7 +116,7 @@ export class CityManager {
         <div class="brand-lockup">
           <div class="vermilion-seal">V4</div>
           <div class="brand-title">幽冥三国</div>
-          <div class="brand-sub">离线横屏 · 暗黑水墨割草</div>
+          <div class="brand-sub">V4.1 手绘Q版 · 离线横屏割草</div>
         </div>
         <div class="power-badge">
           <span>当前战力</span>
@@ -131,8 +130,7 @@ export class CityManager {
           <div class="hero-stage-row">
             <button class="hero-switch-btn" id="hero-prev" aria-label="上一武将">‹</button>
             <div class="hero-preview-box">
-              <div class="hero-medallion"><img src="${getHeroPortraitUrl(hero.id)}" alt="${hero.name}" /></div>
-              <img class="hero-sprite-img" id="hero-preview-img" src="${this.getHeroSpriteFrames(hero.id)[0]}" alt="${hero.name}" />
+              <img class="hero-sprite-img" id="hero-preview-img" src="${getHeroSpriteUrl(hero.id, this.save.heroSkin)}" alt="${hero.name}" />
             </div>
             <button class="hero-switch-btn right" id="hero-next" aria-label="下一武将">›</button>
           </div>
@@ -228,33 +226,14 @@ export class CityManager {
   }
 
   getHeroSpriteFrames(heroId) {
-    const id = this.atlas.heroes[heroId] ? heroId : "xiahoudun";
-    if (!this.heroFrameCache.has(id)) {
-      const pack = this.atlas.heroes[id];
-      this.heroFrameCache.set(id, pack.idle.map((spr) => spr.normal.toDataURL("image/png")));
-    }
-    return this.heroFrameCache.get(id);
+    return [getHeroSpriteUrl(heroId, this.save.heroSkin)];
   }
 
   startHeroPreviewLoop() {
-    if (this.heroRaf !== null) cancelAnimationFrame(this.heroRaf);
-    let last = performance.now();
-    const loop = (now) => {
-      const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
-      last = now;
-      this.heroAnimT += dt;
-      const img = this.el?.querySelector("#hero-preview-img");
-      if (img) {
-        const frames = this.getHeroSpriteFrames(this.save.selectedHero);
-        const idx = Math.floor(Math.max(0, this.heroAnimT) * 2.4) % frames.length;
-        const target = frames[idx];
-        if (img.getAttribute("src") !== target) {
-          img.setAttribute("src", target);
-        }
-      }
-      this.heroRaf = requestAnimationFrame(loop);
-    };
-    this.heroRaf = requestAnimationFrame(loop);
+    if (this.heroRaf !== null) {
+      cancelAnimationFrame(this.heroRaf);
+      this.heroRaf = null;
+    }
   }
 
   // ---------- Modal Framework ----------
@@ -344,8 +323,9 @@ export class CityManager {
         <div class="world-map-board" style="background-image:url('./assets/map-bg-wide.webp')">
           ${pinsHtml}
         </div>
-        <div class="scroll-pane" style="display:flex;flex-direction:column;justify-content:space-between;gap:8px;">
+        <div class="scroll-pane" style="display:flex;flex-direction:column;justify-content:space-between;gap:6px;">
           <div>
+            ${selMap.stageThumb ? `<img class="stage-thumb-card ${selMap.stageTint || ""}" src="${selMap.stageThumb}" alt="${selMap.name}" />` : ""}
             <div class="boss-preview-row">
               <img class="boss-portrait ${pInfo.cls}" src="${pInfo.src}" alt="${bossDef?.name ?? ""}" />
               <div>
@@ -447,6 +427,18 @@ export class CityManager {
         </div>
       `;
 
+    const skinStripHtml = sel.id === "xiahoudun" ? `
+      <div style="font-size:11px;color:var(--gold);margin-top:8px;">装扮外观（点击换装 · 局内同步）</div>
+      <div class="skin-strip">
+        ${HERO_SKINS.map((sk) => `
+          <button class="skin-chip ${(this.save.heroSkin || "default") === sk.id ? "active" : ""}" data-skin="${sk.id}" title="${sk.desc}">
+            <img src="${getHeroSpriteUrl("xiahoudun", sk.id)}" alt="${sk.name}" />
+            <span>${sk.name}</span>
+          </button>
+        `).join("")}
+      </div>
+    ` : "";
+
     const body = this.buildPanel(
       "武将培养",
       `<button class="tab-blade sm ${this.save.unlockAllHeroes ? "active" : ""}" id="toggle-all-heroes">${this.save.unlockAllHeroes ? "已开全将体验" : "开启全将体验"}</button>`,
@@ -454,8 +446,12 @@ export class CityManager {
       <div class="split-2col">
         <div class="scroll-pane">
           <div class="hero-roster">${rosterHtml}</div>
-          <div class="info-kv" style="margin-top:8px;">专武：<strong>${sel.weapon.name}</strong> — ${sel.weapon.bonus}</div>
+          <div class="info-kv" style="margin-top:8px;display:flex;align-items:center;gap:6px;">
+            ${sel.weapon.iconUrl ? `<img class="weapon-icon-sm" src="${sel.weapon.iconUrl}" alt="${sel.weapon.name}" />` : ""}
+            <span>专武：<strong>${sel.weapon.name}</strong> — ${sel.weapon.bonus}</span>
+          </div>
           <div class="info-kv">专属被动：<strong>${sel.passive.name}</strong> — ${sel.passive.desc}</div>
+          ${skinStripHtml}
         </div>
         <div class="scroll-pane" style="display:flex;flex-direction:column;gap:6px;">
           <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -472,14 +468,23 @@ export class CityManager {
           </div>
           ${actionHtml}
           <div class="skill-list-mini">
-            <div class="skill-row-mini"><b>普攻·${sel.basicName}</b></div>
-            ${sel.skills.map((s) => `<div class="skill-row-mini"><b>${s.name}</b>（${s.cd}s）— ${s.desc}</div>`).join("")}
-            <div class="skill-row-mini" style="border-color:#ff9d3b"><b style="color:#ffdc6b">无双·${sel.ultimate.name}</b> — ${sel.ultimate.desc}</div>
+            <div class="skill-row-mini" style="display:flex;align-items:center;gap:7px;"><img class="skill-icon-sm" src="${SKILL_ICONS.atk}" alt="普攻" /><span><b>普攻·${sel.basicName}</b></span></div>
+            ${sel.skills.map((s) => `<div class="skill-row-mini" style="display:flex;align-items:center;gap:7px;"><img class="skill-icon-sm" src="${s.iconUrl ?? getSkillIconUrl(s.id)}" alt="${s.name}" /><span><b>${s.name}</b>（${s.cd}s）— ${s.desc}</span></div>`).join("")}
+            <div class="skill-row-mini" style="display:flex;align-items:center;gap:7px;border-color:#ff9d3b"><img class="skill-icon-sm" src="${sel.ultimate.iconUrl ?? getSkillIconUrl(sel.ultimate.id)}" alt="无双" /><span><b style="color:#ffdc6b">无双·${sel.ultimate.name}</b> — ${sel.ultimate.desc}</span></div>
           </div>
         </div>
       </div>
       `
     );
+
+    body.querySelectorAll("[data-skin]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.save.heroSkin = btn.dataset.skin;
+        writeSave(this.save);
+        this.renderHeroesModal();
+        this.render();
+      });
+    });
 
     this.modalEl.querySelector("#toggle-all-heroes").addEventListener("click", () => {
       this.save.unlockAllHeroes = !this.save.unlockAllHeroes;
@@ -565,6 +570,15 @@ export class CityManager {
 
   renderGearModal() {
     const heroStats = getHeroFinalStats(this.save, this.save.selectedHero);
+    const getGearIcon = (item) => {
+      if (!item || item.slot !== "weapon") return "";
+      const n = item.name || "";
+      if (n.includes("枪")) return WEAPON_ICONS.spear;
+      if (n.includes("戟") || n.includes("刀")) return WEAPON_ICONS.blade;
+      if (n.includes("扇")) return WEAPON_ICONS.fan;
+      if (n.includes("弓")) return WEAPON_ICONS.bow;
+      return WEAPON_ICONS.sword;
+    };
     const activeSetHtml = heroStats.activeSets.length
       ? heroStats.activeSets.map((s) => `<span class="set-tag" style="color:${s.color}">${s.name}(${s.req}件) ${s.desc}</span>`).join("")
       : `<span class="gear-meta">暂未激活套装效果（穿戴同系列 2/4/6 件激活）</span>`;
@@ -575,10 +589,14 @@ export class CityManager {
         return `<div class="gear-card" style="opacity:0.5"><div class="gear-name"><span>${sl.name}</span><span>空</span></div></div>`;
       }
       const r = RARITIES[it.rarity];
+      const ic = getGearIcon(it);
       return `
-        <button class="gear-card ${this.selectedGearUid === it.uid ? "selected" : ""}" data-uid="${it.uid}" style="border-left-color:${r.color}">
-          <div class="gear-name"><span style="color:${r.color}">${it.name}${it.enhance ? ` +${it.enhance}` : ""}</span><small>${sl.name}</small></div>
-          <div class="gear-meta">${fmtStatObj(it.baseStats)}</div>
+        <button class="gear-card ${this.selectedGearUid === it.uid ? "selected" : ""}" data-uid="${it.uid}" style="border-left-color:${r.color};display:flex;align-items:center;gap:6px;">
+          ${ic ? `<img class="weapon-icon-sm" src="${ic}" alt="" />` : ""}
+          <div style="flex:1;min-width:0;">
+            <div class="gear-name"><span style="color:${r.color}">${it.name}${it.enhance ? ` +${it.enhance}` : ""}</span><small>${sl.name}</small></div>
+            <div class="gear-meta">${fmtStatObj(it.baseStats)}</div>
+          </div>
         </button>
       `;
     }).join("");
@@ -586,10 +604,14 @@ export class CityManager {
     const bagHtml = this.save.inventory.length
       ? this.save.inventory.map((it) => {
           const r = RARITIES[it.rarity];
+          const ic = getGearIcon(it);
           return `
-            <button class="gear-card ${this.selectedGearUid === it.uid ? "selected" : ""}" data-uid="${it.uid}" style="border-left-color:${r.color}">
-              <div class="gear-name"><span style="color:${r.color}">${it.name}${it.enhance ? ` +${it.enhance}` : ""}</span><small>${r.name}</small></div>
-              <div class="gear-meta">${fmtStatObj(it.baseStats)}</div>
+            <button class="gear-card ${this.selectedGearUid === it.uid ? "selected" : ""}" data-uid="${it.uid}" style="border-left-color:${r.color};display:flex;align-items:center;gap:6px;">
+              ${ic ? `<img class="weapon-icon-sm" src="${ic}" alt="" />` : ""}
+              <div style="flex:1;min-width:0;">
+                <div class="gear-name"><span style="color:${r.color}">${it.name}${it.enhance ? ` +${it.enhance}` : ""}</span><small>${r.name}</small></div>
+                <div class="gear-meta">${fmtStatObj(it.baseStats)}</div>
+              </div>
             </button>
           `;
         }).join("")
@@ -604,10 +626,16 @@ export class CityManager {
       const dis = getDismantleValue(it);
       const sameRarCount = this.save.inventory.filter((x) => x.rarity === it.rarity).length;
       const canMerge = !found.equipped && sameRarCount >= 3 && RARITY_ORDER.indexOf(it.rarity) < RARITY_ORDER.length - 1;
+      const ic = getGearIcon(it);
       detailHtml = `
         <div style="border-left:3px solid ${r.color};padding-left:8px;margin-bottom:6px;">
-          <div style="font-size:15px;font-weight:900;color:${r.color}">${it.name} ${it.enhance ? `+${it.enhance}` : ""}</div>
-          <div class="gear-meta">${r.name} · ${EQUIP_SLOTS.find((s) => s.id === it.slot)?.name ?? ""}${it.setId ? ` · ${EQUIP_SETS[it.setId]?.name}` : ""}</div>
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
+            ${ic ? `<img class="weapon-icon-sm" style="width:36px;height:36px;" src="${ic}" alt="" />` : ""}
+            <div>
+              <div style="font-size:15px;font-weight:900;color:${r.color}">${it.name} ${it.enhance ? `+${it.enhance}` : ""}</div>
+              <div class="gear-meta">${r.name} · ${EQUIP_SLOTS.find((s) => s.id === it.slot)?.name ?? ""}${it.setId ? ` · ${EQUIP_SETS[it.setId]?.name}` : ""}</div>
+            </div>
+          </div>
           <div class="info-kv" style="margin-top:4px;">${fmtStatObj(it.baseStats)}</div>
           <div class="info-kv">附加词缀：<strong>${it.affix?.label}+${it.affix?.pct ? Math.round(it.affix.val * 100) + "%" : it.affix?.val}</strong></div>
           ${it.uniqueEffect === "fire_dragon" ? `<div class="info-kv" style="color:#ff9d3b">★ 专属：释放技能概率召唤赤焰火龙轰炸</div>` : ""}
@@ -716,8 +744,8 @@ export class CityManager {
     let inner = "";
     if (this.codexTab === "skills") {
       inner = `<div class="codex-grid">` +
-        ACTIVE_SKILLS.map((s) => `<div class="codex-card" style="border-left:2px solid ${SKILL_SCHOOLS[s.school]?.color ?? "#e8bc5c"}"><strong>[主动] ${s.name}</strong><small>${s.desc(1)}</small></div>`).join("") +
-        PASSIVE_SKILLS.map((p) => `<div class="codex-card" style="border-left:2px solid ${SKILL_SCHOOLS[p.school]?.color ?? "#888"}"><strong>[被动] ${p.name}</strong><small>${p.desc(1)}</small></div>`).join("") +
+        ACTIVE_SKILLS.map((s) => `<div class="codex-card" style="border-left:2px solid ${SKILL_SCHOOLS[s.school]?.color ?? "#e8bc5c"};display:flex;gap:7px;align-items:flex-start;"><img class="skill-icon-sm" src="${getSkillIconUrl(s.school, false)}" alt="${s.name}" /><div><strong>[主动] ${s.name}</strong><small>${s.desc(1)}</small></div></div>`).join("") +
+        PASSIVE_SKILLS.map((p) => `<div class="codex-card" style="border-left:2px solid ${SKILL_SCHOOLS[p.school]?.color ?? "#888"};display:flex;gap:7px;align-items:flex-start;"><img class="skill-icon-sm" src="${getSkillIconUrl(p.id, true)}" alt="${p.name}" /><div><strong>[被动] ${p.name}</strong><small>${p.desc(1)}</small></div></div>`).join("") +
         `</div>`;
     } else if (this.codexTab === "evos") {
       inner = `
