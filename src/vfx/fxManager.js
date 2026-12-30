@@ -1,9 +1,13 @@
-import { createFrame, clearFrame, createFx, composite } from "pixelfx";
+// High-speed dual-pass pixelfx renderer using Uint32Array direct blit + GPU additive glow ('lighter').
+import { createFrame, clearFrame, createFx } from "pixelfx";
 import { FX_CATALOG } from "./catalog.js";
 
-export const VIEW_W = 480;
-export const VIEW_H = 270;
-const MAX_ACTIVE_FX = 24;
+export const PORTRAIT_W = 270;
+export const PORTRAIT_H = 480;
+export const LANDSCAPE_W = 480;
+export const LANDSCAPE_H = 270;
+
+const MAX_ACTIVE_FX = 30;
 const LOW_PRIORITY_IDS = new Set([
   "impacts/hit-spark",
   "spawn/poof",
@@ -11,36 +15,44 @@ const LOW_PRIORITY_IDS = new Set([
 ]);
 
 export class FxManager {
-  constructor(width = VIEW_W, height = VIEW_H) {
-    this.w = width;
-    this.h = height;
-    this.backFrame = createFrame(width, height);
-    this.frontFrame = createFrame(width, height);
-
-    this.scratchCanvas = document.createElement("canvas");
-    this.scratchCanvas.width = width;
-    this.scratchCanvas.height = height;
-    this.scratchCtx = this.scratchCanvas.getContext("2d", { willReadFrequently: false });
-    this.scratchImg = this.scratchCtx.createImageData(width, height);
-
+  constructor(width = PORTRAIT_W, height = PORTRAIT_H) {
     this.active = [];
     this.ambient = [];
     this.nextSeed = 1;
     this.hasBackDraw = false;
     this.hasFrontDraw = false;
+    this.resize(width, height);
   }
 
-  /** Clear non-ambient runtime effects (on stage reset or restart). */
+  resize(width, height) {
+    this.w = width;
+    this.h = height;
+    this.backFrame = createFrame(width, height);
+    this.frontFrame = createFrame(width, height);
+
+    this.colorCanvas = document.createElement("canvas");
+    this.colorCanvas.width = width;
+    this.colorCanvas.height = height;
+    this.colorCtx = this.colorCanvas.getContext("2d", { willReadFrequently: false });
+    this.colorImg = this.colorCtx.createImageData(width, height);
+    this.colorU32 = new Uint32Array(this.colorImg.data.buffer);
+
+    this.lightCanvas = document.createElement("canvas");
+    this.lightCanvas.width = width;
+    this.lightCanvas.height = height;
+    this.lightCtx = this.lightCanvas.getContext("2d", { willReadFrequently: false });
+    this.lightImg = this.lightCtx.createImageData(width, height);
+    this.lightU32 = new Uint32Array(this.lightImg.data.buffer);
+  }
+
   clearActive() {
     this.active.length = 0;
   }
 
-  /** Clear ambient arena effects. */
   clearAmbient() {
     this.ambient.length = 0;
   }
 
-  /** Spawn a one-shot or dynamic gameplay effect at world foot coordinates (x, y). */
   spawn(id, opts = {}) {
     const entry = FX_CATALOG[id];
     if (!entry) return null;
@@ -70,13 +82,12 @@ export class FxManager {
       maxLife: opts.maxLife ?? (entry.mod.meta?.loop ? 4 : Infinity),
       age: 0,
       speed: opts.speed ?? 1,
-      follow: opts.follow ?? null, // optional () => ({x, y})
+      follow: opts.follow ?? null,
     };
     this.active.push(item);
     return item;
   }
 
-  /** Register a persistent ambient loop effect (arena braziers, spirit flames). */
   addAmbient(id, opts = {}) {
     const entry = FX_CATALOG[id];
     if (!entry) return null;
@@ -92,10 +103,9 @@ export class FxManager {
     return item;
   }
 
-  /** Advance active effects and visible ambient effects (dt already clamped <= 0.05s). */
   update(rawDt, camLeft = 0, camTop = 0) {
     const dt = Math.min(0.05, Math.max(0, rawDt));
-    const margin = 96;
+    const margin = 110;
 
     for (let i = 0; i < this.ambient.length; i++) {
       const a = this.ambient[i];
@@ -130,11 +140,10 @@ export class FxManager {
     }
   }
 
-  /** Render all back-layer effects into backFrame and front-layer effects into frontFrame. */
   renderLayers(camLeft, camTop) {
     const ox = Math.floor(camLeft);
     const oy = Math.floor(camTop);
-    const margin = 120;
+    const margin = 140;
 
     this.backFrame.ox = ox;
     this.backFrame.oy = oy;
@@ -157,10 +166,8 @@ export class FxManager {
       ) {
         continue;
       }
-      if (a.fx.meta?.loop !== undefined) {
-        a.fx.draw(this.backFrame, "back");
-        drewBack = true;
-      }
+      a.fx.draw(this.backFrame, "back");
+      drewBack = true;
       a.fx.draw(this.frontFrame, "front");
       drewFront = true;
     }
@@ -181,20 +188,30 @@ export class FxManager {
     this.hasFrontDraw = drewFront;
   }
 
-  /** Composite back-layer VFX onto targetCtx (before drawing characters). */
-  compositeBack(targetCtx, lightK = 1.15) {
-    if (!this.hasBackDraw) return;
-    composite(this.backFrame, this.scratchImg.data, null, lightK);
-    this.scratchCtx.putImageData(this.scratchImg, 0, 0);
-    targetCtx.drawImage(this.scratchCanvas, 0, 0);
+  compositeLayer(frame, targetCtx, lightAlpha = 0.92) {
+    // 1. Opaque/dithered pixel color layer via zero-loop Uint32Array memcpy
+    this.colorU32.set(frame.color);
+    this.colorCtx.putImageData(this.colorImg, 0, 0);
+    targetCtx.drawImage(this.colorCanvas, 0, 0);
+
+    // 2. Hardware-accelerated TRUE additive light glow layer ('lighter')
+    this.lightU32.set(frame.light);
+    this.lightCtx.putImageData(this.lightImg, 0, 0);
+    targetCtx.save();
+    targetCtx.globalCompositeOperation = "lighter";
+    targetCtx.globalAlpha = lightAlpha;
+    targetCtx.drawImage(this.lightCanvas, 0, 0);
+    targetCtx.restore();
   }
 
-  /** Composite front-layer VFX onto targetCtx (after drawing characters). */
-  compositeFront(targetCtx, lightK = 1.15) {
+  compositeBack(targetCtx, lightAlpha = 0.85) {
+    if (!this.hasBackDraw) return;
+    this.compositeLayer(this.backFrame, targetCtx, lightAlpha);
+  }
+
+  compositeFront(targetCtx, lightAlpha = 0.95) {
     if (!this.hasFrontDraw) return;
-    composite(this.frontFrame, this.scratchImg.data, null, lightK);
-    this.scratchCtx.putImageData(this.scratchImg, 0, 0);
-    targetCtx.drawImage(this.scratchCanvas, 0, 0);
+    this.compositeLayer(this.frontFrame, targetCtx, lightAlpha);
   }
 
   get count() {

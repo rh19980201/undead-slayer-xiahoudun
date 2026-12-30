@@ -2,15 +2,20 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>亡灵杀手：夏侯惇 — 像素动作肉鸽</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2318131b'/%3E%3Cpath d='M8 24L24 8M18 8h6v6' stroke='%23c9332b' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='12' cy='20' r='3' fill='%23c69c53'/%3E%3C/svg%3E" />
-  <meta name="description" content="亡灵杀手：夏侯惇 风格 2.5D 像素动作肉鸽网页游戏，集成开源 patch-gg/pixelfx 特效库。" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#191318" />
+  <title>亡灵杀手：夏侯惇 — 竖屏动作肉鸽</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231d151a'/%3E%3Cpath d='M8 24L24 8M18 8h6v6' stroke='%23e63b2e' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='12' cy='20' r='3' fill='%23f0c265'/%3E%3C/svg%3E" />
+  <meta name="description" content="亡灵杀手：夏侯惇 竖屏动作肉鸽手游，集成 70 款开源 patch-gg/pixelfx 特效与九州舆图选关。" />
 </head>
 <body>
   <div id="app">
-    <canvas id="game-canvas" width="480" height="270" aria-label="亡灵杀手：夏侯惇 战斗画布"></canvas>
-    <div id="ui-layer"></div>
+    <div id="phone-shell" class="portrait">
+      <canvas id="game-canvas" width="270" height="480" aria-label="亡灵杀手：夏侯惇 战斗画布"></canvas>
+      <div id="ui-layer"></div>
+    </div>
   </div>
   <script type="module" src="/src/main.js"></script>
 </body>
