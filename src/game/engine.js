@@ -1,10 +1,10 @@
-// 《幽冥三国》V4.0 Mandatory-Landscape HD-2D Action Roguelite Engine
-// Inspired by Undead Slayer: Xiahou Dun (auto-target combo, dash rush, 0ms dodge cancel,
-// Perfect Dodge bullet-time, 8s 无双觉醒 Super Mode) + Vampire Survivors (40 skills, 8 evos, 4 combos).
-// Spatial-Hash optimized for 70-110 simultaneous enemies + 70 verified patch-gg/pixelfx VFX.
+// 《幽冥三国》V4.2 — Authentic《亡灵杀手：夏侯惇》Single-Finger Gesture Action Engine
+// Tap-to-move/target, Hold-lead, Double-Tap Dash, Fast-Swipe EX Wave, Long-Press Charge Cleave,
+// 4-hit auto-combo, 0ms dodge cancel, Perfect Dodge bullet-time, 8s 无双觉醒 Super Mode.
+// 60 FPS mobile GPU-optimized: zero ctx.filter, zero per-frame gradients, downscaled smart-skip FxManager.
 
 import { ArenaRenderer, ARENA_W, ARENA_H, ARENA_WALL } from "../render/arena.js";
-import { getChibiSprite, preloadChibiSprites } from "../render/sprites.js";
+import { getChibiSprite, preloadChibiSprites, getGlowSprite } from "../render/sprites.js";
 import { FxManager } from "../vfx/fxManager.js";
 import { PALETTES } from "../vfx/catalog.js";
 import { SoundEngine } from "../audio/sfx.js";
@@ -83,9 +83,11 @@ export class GameEngine {
 
     this.viewW = 480;
     this.viewH = VIEW_H;
-    this.fx = new FxManager(this.viewW, this.viewH);
+    this.fx = new FxManager(this.viewW, this.viewH, 0.6);
     this.grid = new SpatialHash(48);
     this._queryBuf = [];
+    this._drawList = [];
+    this.fps = 60;
 
     this.state = "city"; // city | playing | paused | levelup | settled
     this.previewHeroId = save.selectedHero || "xiahoudun";
@@ -114,9 +116,10 @@ export class GameEngine {
     this.keys = new Set();
     this.joyX = 0;
     this.joyY = 0;
+    this.holdKeyF = { down: false, held: 0 };
 
     // City embers
-    this.embers = Array.from({ length: 42 }, () => this._makeEmber(true));
+    this.embers = Array.from({ length: 30 }, () => this._makeEmber(true));
 
     // Combat state
     this.resetCombatState();
@@ -162,6 +165,19 @@ export class GameEngine {
     this.killHealCounter = 0;
     this.baguaBuffTimer = 0;
     this.trialTimer = 0;
+    this.critFxCd = 0;
+
+    // Undead Slayer single-finger gesture state
+    this.moveTarget = null;
+    this.groundMarkers = [];
+    this.swipeTrails = [];
+    this.exCharges = 3;
+    this.exMax = 3;
+    this.exRegenTimer = 0;
+    this.charge = { active: false, pct: 0, maxTime: 0.65, angle: 0, fullChimed: false };
+    this.activeGesture = null;
+    this.lastTap = { time: 0, x: 0, y: 0 };
+    this.holdKeyF = { down: false, held: 0 };
 
     this.enemies = [];
     this.enemyProjs = [];
@@ -171,6 +187,7 @@ export class GameEngine {
     this.pickups = [];
     this.allies = [];
     this.texts = [];
+    this.particles = [];
     this.slashArcs = [];
     this.dashGhosts = [];
     this.ghostTick = 0;
@@ -323,11 +340,31 @@ export class GameEngine {
       else if (code === "Digit2" || code === "KeyK") this.triggerSkill(1);
       else if (code === "Digit3" || code === "KeyL") this.triggerSkill(2);
       else if (code === "Digit4" || code === "KeyQ" || code === "KeyR" || code === "KeyU") this.triggerUlt();
+      else if (code === "KeyE") this.triggerExSwipe(this.player.aimAngle);
       else if (code === "Space" || code === "ShiftLeft" || code === "ShiftRight") this.triggerDodge();
-      else if (code === "KeyF") this.triggerAttack();
-      else if (code === "Escape" || code === "KeyP") this.togglePause();
+      else if (code === "KeyF" && !e.repeat) {
+        this.holdKeyF.down = true;
+        this.holdKeyF.held = 0;
+      } else if (code === "Escape" || code === "KeyP") this.togglePause();
     };
-    this._onKeyUp = (e) => this.keys.delete(e.code);
+    this._onKeyUp = (e) => {
+      const code = e.code;
+      this.keys.delete(code);
+      if (code === "KeyF" && this.holdKeyF.down) {
+        const held = this.holdKeyF.held;
+        this.holdKeyF.down = false;
+        this.holdKeyF.held = 0;
+        if (this.state === "playing") {
+          if (held >= 0.24 && this.charge.active) {
+            this.releaseChargeCleave(this.charge.pct, this.charge.angle);
+            this.charge.active = false;
+            this.charge.pct = 0;
+          } else {
+            this.triggerAttack();
+          }
+        }
+      }
+    };
 
     window.addEventListener("resize", this._onResize);
     window.addEventListener("keydown", this._onKeyDown);
@@ -348,10 +385,13 @@ export class GameEngine {
     const newW = clamp(Math.round(VIEW_H * ratio), 480, 580);
     this.viewW = newW;
     this.viewH = VIEW_H;
-    this.canvas.width = this.viewW * 2;
-    this.canvas.height = this.viewH * 2;
-    this.ctx.setTransform(2, 0, 0, 2, 0, 0);
-    this.fx.resize(this.viewW, this.viewH);
+    const eco = this.save.quality === "eco";
+    const resScale = eco ? 1.25 : 1.5;
+    this.canvas.width = Math.round(this.viewW * resScale);
+    this.canvas.height = Math.round(this.viewH * resScale);
+    this.ctx.setTransform(resScale, 0, 0, resScale, 0, 0);
+    this.fx.resize(this.viewW, this.viewH, eco ? 0.5 : 0.6);
+    this.fx.maxActive = eco ? 7 : 12;
   }
 
   start() {
@@ -359,6 +399,9 @@ export class GameEngine {
     const tick = (ts) => {
       const rawDt = Math.max(0, (ts - this.lastTs) / 1000);
       this.lastTs = ts;
+      if (rawDt > 0.001 && rawDt < 0.5) {
+        this.fps = this.fps * 0.9 + (1 / rawDt) * 0.1;
+      }
       const dt = Math.min(MAX_DT, rawDt);
       this.update(dt);
       this.render();
@@ -409,13 +452,7 @@ export class GameEngine {
   }
 
   setupMapAmbient() {
-    for (const s of this.arena.brazierSpots) {
-      this.fx.addAmbient("fire/brazier", {
-        x: s.x,
-        y: s.y - 2,
-        palette: this.map.theme === "wuzhang" ? PALETTES.SOUL_JADE : this.map.theme === "changban" ? PALETTES.FROST_STEEL : PALETTES.CRIMSON_BLADE,
-      });
-    }
+    // Braziers now render directly on GPU via arena.js (eliminating 8 CPU pixelfx instances)
     if (this.map.theme === "hulao") {
       this.spawnBarrels(4);
     } else if (this.map.theme === "wuzhang") {
@@ -441,8 +478,19 @@ export class GameEngine {
     }
   }
 
+  clearGestureState() {
+    this.activeGesture = null;
+    this.moveTarget = null;
+    this.charge.active = false;
+    this.charge.pct = 0;
+    this.charge.fullChimed = false;
+    this.holdKeyF.down = false;
+    this.holdKeyF.held = 0;
+  }
+
   togglePause() {
     if (this.state === "playing") {
+      this.clearGestureState();
       this.state = "paused";
       this.cb.onPauseChange?.(true);
     } else if (this.state === "paused") {
@@ -456,6 +504,7 @@ export class GameEngine {
     this.fx.clearActive();
     this.fx.clearAmbient();
     this.keys.clear();
+    this.clearGestureState();
     this.joyX = 0;
     this.joyY = 0;
     this.cb.onPauseChange?.(false);
@@ -465,6 +514,118 @@ export class GameEngine {
   setJoystick(dx, dy) {
     this.joyX = dx;
     this.joyY = dy;
+  }
+
+  screenToWorld(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    const nx = rect.width > 0 ? (clientX - rect.left) / rect.width : 0.5;
+    const ny = rect.height > 0 ? (clientY - rect.top) / rect.height : 0.5;
+    const vx = (nx * this.viewW - this.viewW / 2) / (this.zoom || 1) + this.viewW / 2;
+    const vy = (ny * this.viewH - this.viewH / 2) / (this.zoom || 1) + this.viewH / 2;
+    const camLeft = this.camX - this.viewW / 2;
+    const camTop = this.camY - this.viewH / 2;
+    return {
+      x: clamp(camLeft + vx, WALL_PAD, ARENA_W - WALL_PAD),
+      y: clamp(camTop + vy, WALL_PAD, ARENA_H - WALL_PAD),
+    };
+  }
+
+  handleGestureDown(id, clientX, clientY) {
+    if (this.state !== "playing") return;
+    this.sfx.unlock();
+    if (this.activeGesture) return;
+
+    const w = this.screenToWorld(clientX, clientY);
+    const now = performance.now();
+
+    // Double-Tap Dash!
+    if (now - this.lastTap.time <= 380 && Math.hypot(clientX - this.lastTap.x, clientY - this.lastTap.y) <= 80) {
+      this.lastTap.time = 0;
+      this.activeGesture = { id, kind: "dash", startX: clientX, startY: clientY, curX: clientX, curY: clientY, startTime: now, moved: 0 };
+      this.moveTarget = null;
+      this.charge.active = false;
+      this.charge.pct = 0;
+      const ang = Math.atan2(w.y - this.player.y, w.x - this.player.x);
+      this.groundMarkers.push({ x: w.x, y: w.y, life: 0.36, maxLife: 0.36, kind: "dash" });
+      this.triggerDodge(ang);
+      return;
+    }
+
+    // Single tap: instant move-to or target-lock enemy (0ms latency!)
+    this.activeGesture = { id, kind: "pending", startX: clientX, startY: clientY, curX: clientX, curY: clientY, startTime: now, moved: 0 };
+    const hitEnemy = this.findNearestEnemy(w.x, w.y, 34);
+    this.moveTarget = { x: w.x, y: w.y, enemy: hitEnemy };
+    this.groundMarkers.push({ x: hitEnemy ? hitEnemy.x : w.x, y: hitEnemy ? hitEnemy.y : w.y, life: 0.42, maxLife: 0.42, kind: hitEnemy ? "target" : "move" });
+    if (this.groundMarkers.length > 5) this.groundMarkers.shift();
+  }
+
+  handleGestureMove(id, clientX, clientY) {
+    const g = this.activeGesture;
+    if (!g || g.id !== id || this.state !== "playing") return;
+    g.curX = clientX;
+    g.curY = clientY;
+    const dist = Math.hypot(clientX - g.startX, clientY - g.startY);
+    g.moved = Math.max(g.moved, dist);
+    if (g.kind === "dash" || g.kind === "swiped") return;
+
+    const elapsed = performance.now() - g.startTime;
+    // Fast Swipe -> EX Blade Wave!
+    if (g.kind === "pending" && dist >= 38 && elapsed <= 260 && (dist / Math.max(16, elapsed)) >= 0.22) {
+      g.kind = "swiped";
+      this.moveTarget = null;
+      this.charge.active = false;
+      this.charge.pct = 0;
+      const w0 = this.screenToWorld(g.startX, g.startY);
+      const w1 = this.screenToWorld(clientX, clientY);
+      this.swipeTrails.push({ x0: w0.x, y0: w0.y, x1: w1.x, y1: w1.y, life: 0.28, maxLife: 0.28 });
+      if (this.swipeTrails.length > 4) this.swipeTrails.shift();
+      this.triggerExSwipe(Math.atan2(clientY - g.startY, clientX - g.startX));
+      return;
+    }
+
+    // Abort charge if dragged far away
+    if (g.kind === "charging") {
+      if (dist > 64) {
+        this.charge.active = false;
+        this.charge.pct = 0;
+        g.kind = "drag";
+        const w = this.screenToWorld(clientX, clientY);
+        this.moveTarget = { x: w.x, y: w.y, enemy: null };
+      } else if (dist > 10) {
+        this.charge.angle = Math.atan2(clientY - g.startY, clientX - g.startX);
+      }
+      return;
+    }
+
+    // Hold-and-lead continuous movement
+    if (g.kind === "drag" || (g.kind === "pending" && dist >= 22 && elapsed > 180)) {
+      g.kind = "drag";
+      const w = this.screenToWorld(clientX, clientY);
+      this.moveTarget = { x: w.x, y: w.y, enemy: null };
+    }
+  }
+
+  handleGestureUp(id, clientX, clientY) {
+    const g = this.activeGesture;
+    if (!g || g.id !== id) return;
+    this.activeGesture = null;
+
+    if (g.kind === "charging") {
+      if (this.state === "playing" && this.charge.pct >= 0.22) {
+        this.releaseChargeCleave(this.charge.pct, this.charge.angle);
+      }
+      this.charge.active = false;
+      this.charge.pct = 0;
+      this.charge.fullChimed = false;
+      return;
+    }
+    if (g.kind === "drag") {
+      this.moveTarget = null;
+      return;
+    }
+    if (g.kind === "pending" && g.moved < 24 && (performance.now() - g.startTime) < 320) {
+      this.lastTap = { time: performance.now(), x: clientX, y: clientY };
+    }
   }
 
   // ---------- Controls & Hero Combat ----------
@@ -518,29 +679,33 @@ export class GameEngine {
     this.emitHud();
   }
 
-  triggerDodge() {
+  triggerDodge(forcedAngle = null) {
     if (this.state !== "playing" || this.dodgeCd > 0) return;
     this.sfx.unlock();
     const p = this.player;
-    this.dodgeCd = this.superTimer > 0 ? 1.15 : 1.55;
-    let dx = this.joyX;
-    let dy = this.joyY;
-    if (this.keys.has("KeyA") || this.keys.has("ArrowLeft")) dx -= 1;
-    if (this.keys.has("KeyD") || this.keys.has("ArrowRight")) dx += 1;
-    if (this.keys.has("KeyW") || this.keys.has("ArrowUp")) dy -= 1;
-    if (this.keys.has("KeyS") || this.keys.has("ArrowDown")) dy += 1;
-    const len = Math.hypot(dx, dy);
-    const ang = len > 0.15 ? Math.atan2(dy, dx) : p.aimAngle;
+    this.dodgeCd = this.superTimer > 0 ? 0.65 : 0.95;
+    let ang = forcedAngle;
+    if (ang === null) {
+      let dx = this.joyX;
+      let dy = this.joyY;
+      if (this.keys.has("KeyA") || this.keys.has("ArrowLeft")) dx -= 1;
+      if (this.keys.has("KeyD") || this.keys.has("ArrowRight")) dx += 1;
+      if (this.keys.has("KeyW") || this.keys.has("ArrowUp")) dy -= 1;
+      if (this.keys.has("KeyS") || this.keys.has("ArrowDown")) dy += 1;
+      const len = Math.hypot(dx, dy);
+      ang = len > 0.15 ? Math.atan2(dy, dx) : p.aimAngle;
+    }
+    p.aimAngle = ang;
     p.facing = Math.cos(ang) >= 0 ? 1 : -1;
-    p.dashVx = Math.cos(ang) * 320;
-    p.dashVy = Math.sin(ang) * 260;
-    p.dashTimer = 0.2;
-    p.invulnTimer = Math.max(p.invulnTimer, 0.36);
+    p.dashVx = Math.cos(ang) * 360;
+    p.dashVy = Math.sin(ang) * 290;
+    p.dashTimer = 0.19;
+    p.invulnTimer = Math.max(p.invulnTimer, 0.38);
     p.pose = "dash";
     p.poseTimer = 0.24;
     this.attackTimer = 0; // 0ms cancel
     this.sfx.play("dash");
-    this.fx.spawn("spawn/poof", { x: p.x, y: p.y, palette: PALETTES.FROST_STEEL });
+    this.spawnParticles(p.x, p.y - 4, 8, "#c7e8ff", 95, 0.3, 2.6);
 
     // Perfect Dodge check against nearby enemy projectiles, telegraphs, or lunging foes
     let perfect = false;
@@ -569,6 +734,109 @@ export class GameEngine {
         this.spawnText(p.x, p.y - 56, "七进七出重置!", "#9ee3ff", 0.95);
       }
     }
+    this.emitHud();
+  }
+
+  triggerExSwipe(angle) {
+    if (this.state !== "playing") return;
+    this.sfx.unlock();
+    const p = this.player;
+    const fullEx = this.exCharges >= 1;
+    if (fullEx) this.exCharges--;
+
+    p.aimAngle = angle;
+    p.facing = Math.cos(angle) >= 0 ? 1 : -1;
+    p.pose = "dash";
+    p.poseTimer = 0.24;
+    p.dashVx = Math.cos(angle) * (fullEx ? 340 : 250);
+    p.dashVy = Math.sin(angle) * (fullEx ? 260 : 190);
+    p.dashTimer = 0.16;
+    p.invulnTimer = Math.max(p.invulnTimer, 0.28);
+    this.attackTimer = 0;
+
+    const arcCol = { xiahoudun: "#ff9b42", zhaoyun: "#62c5ff", guanyu: "#3cd9ab", zhugeliang: "#ffdc6b" }[this.heroDef.id] ?? "#ffdc6b";
+    this.spawnSlashArc(p.x, p.y - 14, angle, fullEx ? 64 : 48, arcCol, 0.26, true);
+    this.spawnPlayerProj({
+      x: p.x,
+      y: p.y,
+      angle,
+      speed: 350,
+      radius: fullEx ? 22 : 16,
+      dmg: p.stats.atk * (fullEx ? 2.15 : 1.15),
+      pierce: fullEx ? 10 : 5,
+      life: 0.48,
+      fxId: fullEx ? "projectiles/energy-disc" : "melee/sword-slash",
+      color: arcCol,
+      breakShield: true,
+      burn: this.heroDef.id === "xiahoudun" && fullEx,
+      chill: this.heroDef.id === "zhaoyun" && fullEx ? 2.2 : 0,
+      skillName: fullEx ? "EX·破军剑气" : "疾风斩",
+    });
+
+    // Immediate slice along the lunge path
+    for (let s = 1; s <= 2; s++) {
+      this.applyAoeDamage(p.x + Math.cos(angle) * (24 * s), p.y + Math.sin(angle) * (18 * s), fullEx ? 48 : 34, p.stats.atk * (fullEx ? 1.5 : 0.8), {
+        knock: fullEx ? 56 : 26,
+        breakShield: fullEx,
+        skillName: fullEx ? "EX·破军剑气" : "疾风斩",
+      });
+    }
+    this.spawnParticles(p.x + Math.cos(angle) * 18, p.y - 10, fullEx ? 12 : 6, arcCol, 140, 0.34, 2.8);
+    if (fullEx) {
+      this.fx.spawn("melee/heavy-cleave", { x: p.x + p.facing * 20, y: p.y, flip: p.facing < 0, palette: PALETTES.ABYSS_GOLD });
+      this.spawnText(p.x, p.y - 42, "EX·破军!", arcCol, 1.08);
+    }
+    this.sfx.play(fullEx ? "heavyCleave" : "slash2");
+    this.addShake(fullEx ? 3.8 : 2.0, 0.15);
+    this.addRage(fullEx ? 7 : 3);
+    this.emitHud();
+  }
+
+  releaseChargeCleave(pct, angle) {
+    const p = this.player;
+    const full = pct >= 0.98;
+    const dmgMult = full ? 4.2 : 1.9 + pct * 1.5;
+    const rad = full ? 124 : 74 + pct * 34;
+
+    p.aimAngle = angle;
+    p.facing = Math.cos(angle) >= 0 ? 1 : -1;
+    p.pose = "slash";
+    p.poseTimer = 0.28;
+    p.invulnTimer = Math.max(p.invulnTimer, 0.26);
+
+    const col = { xiahoudun: "#ff6b2b", zhaoyun: "#62c5ff", guanyu: "#3cd9ab", zhugeliang: "#ffdc6b" }[this.heroDef.id] ?? "#ffdc6b";
+    this.spawnSlashArc(p.x, p.y - 14, angle, rad * 0.62, col, 0.32, true);
+    this.spawnSlashArc(p.x, p.y - 14, angle + Math.PI, rad * 0.48, "#fff2c6", 0.26, full);
+    this.spawnParticles(p.x, p.y - 10, full ? 18 : 10, col, full ? 185 : 130, 0.42, 3.2);
+    this.fx.spawn(full ? "impacts/ground-slam" : "melee/heavy-cleave", { x: p.x, y: p.y, flip: p.facing < 0, palette: PALETTES.ABYSS_GOLD });
+    if (full) this.fx.spawn("fire/fire-ring", { x: p.x, y: p.y, reach: rad * 0.85, palette: this.heroDef.id === "zhaoyun" ? PALETTES.FROST_STEEL : this.heroDef.id === "guanyu" ? PALETTES.SOUL_JADE : PALETTES.CRIMSON_BLADE });
+    this.arena.addDecal(full ? "crack" : "scorch", p.x, p.y, full ? 52 : 34);
+
+    if (full) this.perfectCritTimer = Math.max(this.perfectCritTimer, 0.25);
+    this.applyAoeDamage(p.x, p.y, rad, p.stats.atk * dmgMult, {
+      burn: this.heroDef.id === "xiahoudun",
+      chill: this.heroDef.id === "zhaoyun" ? 3.2 : 0,
+      root: this.heroDef.id === "zhugeliang" ? 1.2 : 0,
+      knock: this.heroDef.id === "guanyu" ? 115 : full ? 96 : 64,
+      breakShield: true,
+      skillName: full ? "满蓄·霸王裂地" : "蓄力重劈",
+    });
+
+    if (this.heroDef.id === "guanyu") {
+      const h = Math.round(p.maxHp * (full ? 0.1 : 0.05));
+      p.hp = Math.min(p.maxHp, p.hp + h);
+      this.spawnText(p.x, p.y - 54, `+${h}`, "#3cd9ab", 0.95);
+    } else if (this.heroDef.id === "zhugeliang") {
+      const near = this.findNearestEnemy(p.x, p.y, 180);
+      if (near && !near.dead) this.triggerChainLightning(near, full ? 5 : 3, p.stats.atk * 1.1, p.x, p.y);
+    }
+
+    this.hitStopTimer = full ? 0.045 : 0.02;
+    this.punchZoom(full ? 1.06 : 1.03, 0.22);
+    this.addShake(full ? 6.2 : 3.8, 0.24);
+    this.addRage(full ? 15 : 8);
+    this.sfx.play(full ? "explosion" : "heavyCleave");
+    this.spawnText(p.x, p.y - 44, full ? "满蓄·裂地!" : "蓄力重劈!", col, full ? 1.25 : 1.02);
   }
 
   activateSuperMode(duration = 8.0) {
@@ -591,11 +859,11 @@ export class GameEngine {
     this.rage = Math.min(100, this.rage + amount);
   }
 
-  // ---------- Basic Attack (Auto-target per General archetype) ----------
+  // ---------- Basic Attack (4-step fluid Undead Slayer auto-combo) ----------
   performBasicAttack() {
     const p = this.player;
-    const rangeMap = { cleave: 86, spear: 98, wave: 132, talisman: 215 };
-    const reach = rangeMap[this.heroDef.basicType] ?? 90;
+    const rangeMap = { cleave: 88, spear: 100, wave: 132, talisman: 215 };
+    const reach = rangeMap[this.heroDef.basicType] ?? 92;
     const tgt = this.findNearestEnemy(p.x, p.y, reach);
     if (!tgt && this.attackTimer > 0) return false;
 
@@ -603,64 +871,76 @@ export class GameEngine {
     p.aimAngle = ang;
     p.facing = Math.cos(ang) >= 0 ? 1 : -1;
     p.pose = "slash";
-    p.poseTimer = 0.18;
+    p.poseTimer = 0.16;
+
+    // Subtle forward lunge when not dragging away
+    if (tgt && !this.moveTarget && Math.hypot(tgt.x - p.x, tgt.y - p.y) > 28) {
+      p.x = clamp(p.x + Math.cos(ang) * 3.5, WALL_PAD, ARENA_W - WALL_PAD);
+      p.y = clamp(p.y + Math.sin(ang) * 2.5, WALL_PAD, ARENA_H - WALL_PAD);
+    }
 
     const rateMult = p.stats.atkRate * (this.superTimer > 0 ? 1.25 : 1) * (this.baguaBuffTimer > 0 ? 1.15 : 1);
-    const baseInterval = 0.52 / Math.max(0.5, rateMult);
+    const baseInterval = 0.44 / Math.max(0.5, rateMult);
     this.attackTimer = baseInterval;
-    this.attackStep = (this.attackStep + 1) % 3;
+    this.attackStep = (this.attackStep + 1) % 4;
+    const isFinisher = this.attackStep === 3;
 
     const superAtk = this.superTimer > 0 ? 1.25 : 1;
     const baguaAtk = this.baguaBuffTimer > 0 ? 1.18 : 1;
-    const dmg = p.stats.atk * superAtk * baguaAtk * (this.attackStep === 2 ? 1.38 : 1.0);
+    const dmg = p.stats.atk * superAtk * baguaAtk * (isFinisher ? 1.45 : this.attackStep === 2 ? 1.18 : 1.0);
     const basicArcCol = { cleave: "#ffdc6b", spear: "#62c5ff", wave: "#3cd9ab", talisman: "#b778ff" }[this.heroDef.basicType] ?? "#ffdc6b";
     if (this.heroDef.basicType !== "talisman") {
-      this.spawnSlashArc(p.x, p.y - 14, ang, this.attackStep === 2 ? 52 : 40, basicArcCol, 0.2, this.attackStep === 2);
+      this.spawnSlashArc(p.x, p.y - 14, ang, isFinisher ? 56 : 42, basicArcCol, 0.2, isFinisher);
     }
 
     if (this.heroDef.basicType === "cleave") {
-      const fx = this.attackStep === 2 ? "melee/heavy-cleave" : this.attackStep === 1 ? "melee/double-slash" : "melee/sword-slash";
-      this.fx.spawn(fx, { x: p.x + p.facing * 18, y: p.y, flip: p.facing < 0, palette: PALETTES.CRIMSON_BLADE });
-      this.applyAoeDamage(p.x + Math.cos(ang) * 32, p.y + Math.sin(ang) * 22, this.attackStep === 2 ? 68 : 54, dmg, {
-        knock: this.attackStep === 2 ? 52 : 24,
-        breakShield: this.attackStep === 2,
+      if (isFinisher) {
+        this.fx.spawn("melee/heavy-cleave", { x: p.x + p.facing * 18, y: p.y, flip: p.facing < 0, palette: PALETTES.CRIMSON_BLADE });
+        this.hitStopTimer = 0.022;
+      }
+      this.applyAoeDamage(p.x + Math.cos(ang) * 32, p.y + Math.sin(ang) * 22, isFinisher ? 74 : 54, dmg, {
+        knock: isFinisher ? 62 : 24,
+        breakShield: isFinisher,
         skillName: this.heroDef.basicName,
       });
-      this.sfx.play(this.attackStep === 2 ? "heavyCleave" : this.attackStep === 1 ? "slash2" : "slash1");
+      this.sfx.play(isFinisher ? "heavyCleave" : this.attackStep % 2 === 1 ? "slash2" : "slash1");
     } else if (this.heroDef.basicType === "spear") {
-      this.fx.spawn(this.attackStep === 2 ? "melee/spear-sweep" : "melee/thrust", {
-        x: p.x + p.facing * 20, y: p.y, flip: p.facing < 0, palette: PALETTES.FROST_STEEL,
-      });
-      this.applyAoeDamage(p.x + Math.cos(ang) * 42, p.y + Math.sin(ang) * 28, this.attackStep === 2 ? 66 : 48, dmg * 1.05, {
-        chill: this.attackStep === 2 ? 1.8 : 0,
-        knock: 22,
+      if (isFinisher) {
+        this.fx.spawn("melee/spear-sweep", { x: p.x + p.facing * 20, y: p.y, flip: p.facing < 0, palette: PALETTES.FROST_STEEL });
+        this.hitStopTimer = 0.02;
+      }
+      this.applyAoeDamage(p.x + Math.cos(ang) * 42, p.y + Math.sin(ang) * 28, isFinisher ? 72 : 48, dmg * 1.05, {
+        chill: isFinisher ? 2.2 : 0,
+        knock: isFinisher ? 44 : 20,
+        breakShield: isFinisher,
         skillName: this.heroDef.basicName,
       });
       this.spawnPlayerProj({
-        x: p.x, y: p.y, angle: ang, speed: 300, radius: 11, dmg: dmg * 0.65,
-        pierce: 3, life: 0.42, fxId: "ice/ice-lance", palette: PALETTES.FROST_STEEL, skillName: this.heroDef.basicName,
+        x: p.x, y: p.y, angle: ang, speed: 310, radius: 11, dmg: dmg * 0.65,
+        pierce: isFinisher ? 5 : 3, life: 0.42, fxId: "ice/ice-lance", color: "#8ee6ff", skillName: this.heroDef.basicName,
       });
-      this.sfx.play(this.attackStep === 2 ? "slash3" : "slash2");
+      this.sfx.play(isFinisher ? "slash3" : "slash2");
     } else if (this.heroDef.basicType === "wave") {
-      this.fx.spawn(this.attackStep === 2 ? "melee/spin-slash" : "melee/double-slash", {
-        x: p.x + p.facing * 16, y: p.y, flip: p.facing < 0, palette: PALETTES.SOUL_JADE,
-      });
-      this.applyAoeDamage(p.x + Math.cos(ang) * 34, p.y + Math.sin(ang) * 24, 68, dmg, {
-        knock: 40, breakShield: true, skillName: this.heroDef.basicName,
+      if (isFinisher) {
+        this.fx.spawn("melee/spin-slash", { x: p.x + p.facing * 16, y: p.y, flip: p.facing < 0, palette: PALETTES.SOUL_JADE });
+        this.hitStopTimer = 0.022;
+      }
+      this.applyAoeDamage(p.x + Math.cos(ang) * 34, p.y + Math.sin(ang) * 24, isFinisher ? 76 : 64, dmg, {
+        knock: isFinisher ? 56 : 36, breakShield: true, skillName: this.heroDef.basicName,
       });
       this.spawnPlayerProj({
-        x: p.x, y: p.y, angle: ang, speed: 240, radius: 18, dmg: dmg * 0.78,
-        pierce: 6, life: 0.7, fxId: "projectiles/energy-disc", palette: PALETTES.SOUL_JADE, skillName: this.heroDef.basicName,
+        x: p.x, y: p.y, angle: ang, speed: 250, radius: isFinisher ? 20 : 16, dmg: dmg * 0.78,
+        pierce: 6, life: 0.68, fxId: "projectiles/energy-disc", color: "#48e6bc", skillName: this.heroDef.basicName,
       });
-      this.sfx.play(this.attackStep === 2 ? "heavyCleave" : "slash1");
+      this.sfx.play(isFinisher ? "heavyCleave" : "slash1");
     } else {
       // Zhuge Liang talisman / feather fan
-      const n = this.attackStep === 2 ? 3 : 1;
+      const n = isFinisher ? 3 : 1;
       for (let i = 0; i < n; i++) {
         this.spawnPlayerProj({
-          x: p.x, y: p.y, angle: ang + (i - (n - 1) / 2) * 0.2, speed: 245, radius: 12,
-          dmg: dmg * (n > 1 ? 0.78 : 1.05), pierce: 2, homing: true, life: 1.4,
-          fxId: "holy/sunburst", palette: PALETTES.THUNDER_GOLD, skillName: this.heroDef.basicName,
+          x: p.x, y: p.y, angle: ang + (i - (n - 1) / 2) * 0.2, speed: 255, radius: 12,
+          dmg: dmg * (n > 1 ? 0.78 : 1.05), pierce: 2, homing: true, life: 1.35,
+          fxId: "holy/sunburst", color: "#ffdc6b", skillName: this.heroDef.basicName,
         });
       }
       this.sfx.play("lightning");
@@ -755,14 +1035,19 @@ export class GameEngine {
       if (this.heroCd[i] > 0) this.heroCd[i] = Math.max(0, this.heroCd[i] - rawDt);
     }
     if (this.dodgeCd > 0) this.dodgeCd = Math.max(0, this.dodgeCd - rawDt);
+    if (this.critFxCd > 0) this.critFxCd = Math.max(0, this.critFxCd - rawDt);
+    if (this.exCharges < this.exMax) {
+      this.exRegenTimer += rawDt;
+      const need = this.superTimer > 0 ? 0.75 : 1.15;
+      if (this.exRegenTimer >= need) {
+        this.exRegenTimer = 0;
+        this.exCharges++;
+      }
+    }
     if (this.superTimer > 0) {
       this.superTimer = Math.max(0, this.superTimer - rawDt);
-      if (Math.random() < 0.28) {
-        this.fx.spawn("fire/spirit-flame", {
-          x: this.player.x + (Math.random() - 0.5) * 26,
-          y: this.player.y - 4 + (Math.random() - 0.5) * 14,
-          palette: PALETTES.ABYSS_GOLD,
-        });
+      if (Math.random() < 0.35) {
+        this.spawnParticles(this.player.x + (Math.random() - 0.5) * 24, this.player.y - 6, 1, "#ffdc6b", 48, 0.38, 2.4);
       }
     }
     if (this.perfectCritTimer > 0) this.perfectCritTimer = Math.max(0, this.perfectCritTimer - rawDt);
@@ -795,12 +1080,99 @@ export class GameEngine {
       return;
     }
 
+    // Keyboard F hold-to-charge
+    if (this.holdKeyF.down) {
+      this.holdKeyF.held += rawDt;
+      if (!this.charge.active && this.holdKeyF.held >= 0.24) {
+        const tgt = this.findNearestEnemy(p.x, p.y, 180);
+        this.charge = {
+          active: true,
+          pct: 0,
+          maxTime: 0.65,
+          angle: tgt ? Math.atan2(tgt.y - p.y, tgt.x - p.x) : p.aimAngle,
+          fullChimed: false,
+        };
+        this.moveTarget = null;
+      }
+    }
+
+    // Touch Long-Press hold-to-charge transition
+    if (this.activeGesture && this.activeGesture.kind === "pending") {
+      const held = performance.now() - this.activeGesture.startTime;
+      if (held >= 260 && this.activeGesture.moved < 26) {
+        this.activeGesture.kind = "charging";
+        this.moveTarget = null;
+        const tgt = this.findNearestEnemy(p.x, p.y, 180);
+        const w = this.screenToWorld(this.activeGesture.startX, this.activeGesture.startY);
+        this.charge = {
+          active: true,
+          pct: 0,
+          maxTime: 0.65,
+          angle: tgt ? Math.atan2(tgt.y - p.y, tgt.x - p.x) : Math.atan2(w.y - p.y, w.x - p.x),
+          fullChimed: false,
+        };
+      }
+    }
+
+    // Hold charge stance until release
+    if (this.charge.active) {
+      this.charge.pct = Math.min(1, this.charge.pct + rawDt / this.charge.maxTime);
+      p.pose = "charge";
+      p.vx = 0;
+      p.vy = 0;
+      if (Math.random() < 0.45) {
+        const a = Math.random() * Math.PI * 2;
+        const r = 34 * (1 - this.charge.pct * 0.45);
+        this.particles.push({
+          x: p.x + Math.cos(a) * r,
+          y: p.y - 10 + Math.sin(a) * r * 0.65,
+          vx: -Math.cos(a) * 65,
+          vy: -Math.sin(a) * 44,
+          life: 0.24,
+          maxLife: 0.24,
+          size: 2.2,
+          color: this.charge.pct >= 1 ? "#fff4cf" : "#ffdc6b",
+        });
+        if (this.particles.length > 80) this.particles.shift();
+      }
+      if (this.charge.pct >= 1 && !this.charge.fullChimed) {
+        this.charge.fullChimed = true;
+        this.sfx.play("parry");
+        this.spawnText(p.x, p.y - 44, "满蓄!", "#ffdc6b", 1.1);
+      }
+      return;
+    }
+
+    const heroRange = this.heroDef.basicType === "talisman" ? 215 : this.heroDef.basicType === "wave" ? 132 : 98;
     let ix = this.joyX;
     let iy = this.joyY;
     if (this.keys.has("KeyA") || this.keys.has("ArrowLeft")) ix -= 1;
     if (this.keys.has("KeyD") || this.keys.has("ArrowRight")) ix += 1;
     if (this.keys.has("KeyW") || this.keys.has("ArrowUp")) iy -= 1;
     if (this.keys.has("KeyS") || this.keys.has("ArrowDown")) iy += 1;
+
+    if (Math.hypot(ix, iy) > 0.12) {
+      this.moveTarget = null;
+    } else if (this.moveTarget) {
+      if (this.moveTarget.enemy) {
+        if (this.moveTarget.enemy.dead) this.moveTarget.enemy = null;
+        else {
+          this.moveTarget.x = this.moveTarget.enemy.x;
+          this.moveTarget.y = this.moveTarget.enemy.y;
+        }
+      }
+      const dx = this.moveTarget.x - p.x;
+      const dy = this.moveTarget.y - p.y;
+      const d = Math.hypot(dx, dy);
+      const stopR = this.moveTarget.enemy ? heroRange * 0.72 : 10;
+      if (d > stopR) {
+        ix = dx / d;
+        iy = dy / d;
+      } else if (!this.moveTarget.enemy) {
+        this.moveTarget = null;
+      }
+    }
+
     const mag = Math.hypot(ix, iy);
     if (mag > 1) { ix /= mag; iy /= mag; }
 
@@ -817,8 +1189,7 @@ export class GameEngine {
     // Auto-target nearest enemy for smooth Undead Slayer AttackOn combat feel
     this.attackTimer -= dt;
     if (this.attackTimer <= 0) {
-      const range = this.heroDef.basicType === "talisman" ? 215 : this.heroDef.basicType === "wave" ? 132 : 98;
-      if (this.findNearestEnemy(p.x, p.y, range)) {
+      if (this.findNearestEnemy(p.x, p.y, heroRange)) {
         this.performBasicAttack();
       } else {
         this.attackTimer = 0.08;
@@ -867,7 +1238,7 @@ export class GameEngine {
   }
 
   updateSpawning(dt) {
-    const cap = this.save.quality === "eco" ? 70 : 110;
+    const cap = this.save.quality === "eco" ? 48 : 75;
     const t = this.time;
     const rate = this.mode.treasure
       ? 0.42
@@ -919,7 +1290,7 @@ export class GameEngine {
     this.cb.onToast?.(`异变 · ${ev.name}`, ev.sub);
     const p = this.player;
     if (ev.id === "horde") {
-      const cap = this.save.quality === "eco" ? 70 : 110;
+      const cap = this.save.quality === "eco" ? 48 : 75;
       for (let i = 0; i < 12 && this.enemies.length < cap; i++) {
         const a = (i * Math.PI * 2) / 12;
         const x = clamp(p.x + Math.cos(a) * 190, WALL_PAD, ARENA_W - WALL_PAD);
@@ -1384,10 +1755,14 @@ export class GameEngine {
         isCrit ? 1.18 : 0.88
       );
       if (isCrit) {
-        this.fx.spawn("impacts/crit-hit", { x: opts.hitX ?? e.x, y: opts.hitY ?? e.y - 10, palette: PALETTES.ABYSS_GOLD });
+        if (this.critFxCd <= 0) {
+          this.critFxCd = 0.14;
+          this.fx.spawn("impacts/crit-hit", { x: opts.hitX ?? e.x, y: opts.hitY ?? e.y - 10, palette: PALETTES.ABYSS_GOLD });
+        }
+        this.spawnParticles(opts.hitX ?? e.x, opts.hitY ?? e.y - 10, 5, "#ffdc6b", 125, 0.28, 2.4);
         this.sfx.play("crit");
-      } else if (Math.random() < 0.35) {
-        this.fx.spawn("impacts/hit-spark", { x: opts.hitX ?? e.x, y: opts.hitY ?? e.y - 10 });
+      } else if (Math.random() < 0.6) {
+        this.spawnParticles(opts.hitX ?? e.x, opts.hitY ?? e.y - 10, 3, "#ffe4b5", 90, 0.22, 1.9);
       }
     } else if (Math.random() < 0.4) {
       this.spawnText(e.x, e.y - 18, `${finalDmg}`, opts.color || "#ff8d33", 0.72);
@@ -1416,9 +1791,11 @@ export class GameEngine {
       this.player.hp = Math.min(this.player.maxHp, this.player.hp + 2);
     }
 
-    this.fx.spawn(e.isBoss ? "explosions/big-explosion" : "spawn/poof", {
-      x: e.x, y: e.y - 6, palette: e.isBoss ? PALETTES.ABYSS_GOLD : PALETTES.SOUL_JADE,
-    });
+    if (e.isBoss) {
+      this.fx.spawn("explosions/big-explosion", { x: e.x, y: e.y - 6, palette: PALETTES.ABYSS_GOLD });
+    } else {
+      this.spawnParticles(e.x, e.y - 8, e.isElite ? 12 : 6, e.isElite ? "#ffdc6b" : "#4be3b4", e.isElite ? 120 : 88, 0.34, e.isElite ? 2.8 : 2.2);
+    }
 
     const rw = this.mode.rewardMult * this.player.stats.goldMult;
     const goldGain = Math.round(e.gold * rw);
@@ -1546,8 +1923,26 @@ export class GameEngine {
   }
 
   spawnText(x, y, text, color = "#fff", scale = 1) {
-    if (this.texts.length > 42) this.texts.shift();
-    this.texts.push({ x, y, text, color, scale, life: 0.72, maxLife: 0.72, vy: -32 });
+    if (this.texts.length >= 18) this.texts.shift();
+    this.texts.push({ x, y, text, color, scale, life: 0.65, maxLife: 0.65, vy: -32 });
+  }
+
+  spawnParticles(x, y, count = 6, color = "#ffdc6b", speed = 95, life = 0.3, size = 2.4) {
+    for (let i = 0; i < count; i++) {
+      if (this.particles.length >= 80) this.particles.shift();
+      const a = Math.random() * Math.PI * 2;
+      const sp = speed * (0.45 + Math.random() * 0.75);
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp * 0.78 - 14,
+        life: life * (0.7 + Math.random() * 0.5),
+        maxLife: life,
+        size: size * (0.75 + Math.random() * 0.5),
+        color,
+      });
+    }
   }
 
   recordSkillDmg(name, dmg) {
@@ -1612,12 +2007,7 @@ export class GameEngine {
       }
       pr.x += pr.vx * dt;
       pr.y += pr.vy * dt;
-
-      pr.fxTick -= dt;
-      if (pr.fxTick <= 0 && pr.fxId) {
-        pr.fxTick = 0.08;
-        this.fx.spawn(pr.fxId, { x: pr.x, y: pr.y - 6, palette: pr.palette, maxLife: 0.25 });
-      }
+      pr.angle = Math.atan2(pr.vy, pr.vx);
 
       const near = this.grid.query(pr.x, pr.y, pr.radius + 16, this._queryBuf);
       for (let j = 0; j < near.length; j++) {
@@ -1625,7 +2015,14 @@ export class GameEngine {
         if (e.dead || pr.hitSet.has(e)) continue;
         if (distSq(pr.x, pr.y, e.x, e.y) <= (pr.radius + e.radius) ** 2) {
           pr.hitSet.add(e);
-          this.damageEnemy(e, pr.dmg, { burn: pr.burn, chill: pr.chill, root: pr.root, poison: pr.poison, skillName: pr.skillName });
+          this.damageEnemy(e, pr.dmg, {
+            burn: pr.burn,
+            chill: pr.chill,
+            root: pr.root,
+            poison: pr.poison,
+            breakShield: pr.breakShield,
+            skillName: pr.skillName,
+          });
           if (pr.explode) {
             this.fx.spawn("explosions/small-explosion", { x: pr.x, y: pr.y, palette: pr.palette });
             this.applyAoeDamage(pr.x, pr.y, 58, pr.dmg * 0.72, { burn: pr.burn, root: pr.root, skillName: pr.skillName });
@@ -1661,10 +2058,7 @@ export class GameEngine {
       h.life -= dt;
       h.x += (h.vx ?? 0) * dt;
       h.y += (h.vy ?? 0) * dt;
-      if (h.fxHandle?.fx?.options) {
-        h.fxHandle.fx.options.x = Math.round(h.x);
-        h.fxHandle.fx.options.y = Math.round(h.y);
-      }
+      if (h.fxHandle) this.fx.move(h.fxHandle, h.x, h.y);
       if (h.pull) {
         const near = this.grid.query(h.x, h.y, h.radius + 32, this._queryBuf);
         for (const e of near) {
@@ -1729,7 +2123,7 @@ export class GameEngine {
       if (d < 18) {
         this.gainXp(g.xp);
         this.sfx.play("xp");
-        this.fx.spawn("pickups/collect-burst", { x: g.x, y: g.y, palette: PALETTES.SOUL_JADE });
+        this.spawnParticles(g.x, g.y - 4, 4, g.kind === "jade" ? "#ffdc6b" : "#4be3b4", 72, 0.24, 2.1);
         this.pickups.splice(i, 1);
       }
     }
@@ -1752,6 +2146,7 @@ export class GameEngine {
     this.pendingLevels--;
     this.levelChoices = rollLevelUpChoices(this.ownedActive, this.ownedPassive, this.evolvedSet);
     if (!this.levelChoices.length) return;
+    this.clearGestureState();
     this.state = "levelup";
     this.sfx.play("levelUp");
     this.cb.onLevelUp?.(this.levelChoices, this.level, this.activeCombos);
@@ -1798,6 +2193,23 @@ export class GameEngine {
       t.vy *= 0.94;
       if (t.life <= 0) this.texts.splice(i, 1);
     }
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const pt = this.particles[i];
+      pt.life -= dt;
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.vx *= 0.94;
+      pt.vy *= 0.94;
+      if (pt.life <= 0) this.particles.splice(i, 1);
+    }
+    for (let i = this.groundMarkers.length - 1; i >= 0; i--) {
+      this.groundMarkers[i].life -= dt;
+      if (this.groundMarkers[i].life <= 0) this.groundMarkers.splice(i, 1);
+    }
+    for (let i = this.swipeTrails.length - 1; i >= 0; i--) {
+      this.swipeTrails[i].life -= dt;
+      if (this.swipeTrails[i].life <= 0) this.swipeTrails.splice(i, 1);
+    }
     for (let i = this.slashArcs.length - 1; i >= 0; i--) {
       this.slashArcs[i].life -= dt;
       if (this.slashArcs[i].life <= 0) this.slashArcs.splice(i, 1);
@@ -1830,6 +2242,7 @@ export class GameEngine {
 
   // ---------- Settlement & Offline Save ----------
   finishRun(victory) {
+    this.clearGestureState();
     this.state = "settled";
     const clearBonus = victory ? 180 + this.map.id * 90 : 0;
     const gold = Math.round((this.runGold + clearBonus) * this.mode.rewardMult * 0.65);
@@ -1897,6 +2310,11 @@ export class GameEngine {
       combo: this.combo,
       rage: Math.floor(this.rage),
       superLeft: +this.superTimer.toFixed(1),
+      exCharges: this.exCharges,
+      exMax: this.exMax,
+      chargePct: this.charge.active ? this.charge.pct : 0,
+      fps: Math.round(this.fps),
+      controlMode: this.save.controlMode || "gesture",
       hero: this.heroDef,
       cds: [...this.heroCd],
       dodgeCd: this.dodgeCd,
@@ -1912,20 +2330,76 @@ export class GameEngine {
     });
   }
 
-  // ---------- Rendering (HD-2D 2x sprites + crisp pixel VFX + additive glow) ----------
+  // ---------- Rendering (60 FPS GPU-optimized: zero ctx.filter, zero per-frame gradients, zero strokeText) ----------
+  drawPlayerProjs(ctx, camLeft, camTop) {
+    for (let i = 0; i < this.playerProjs.length; i++) {
+      const pr = this.playerProjs[i];
+      const px = pr.x - camLeft;
+      const py = pr.y - camTop - 8;
+      if (px < -40 || px > this.viewW + 40 || py < -40 || py > this.viewH + 40) continue;
+      const ang = pr.angle ?? Math.atan2(pr.vy, pr.vx);
+      const col = pr.color || (pr.palette?.accent ?? pr.palette?.glow ?? "#ffdc6b");
+      const fxId = pr.fxId || "";
+
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(ang);
+      if (fxId.includes("ice-lance") || fxId.includes("arrow") || fxId.includes("sword")) {
+        // Sleek glowing lance / flying sword blade
+        ctx.fillStyle = col;
+        ctx.globalAlpha = 0.38;
+        ctx.fillRect(-18, -3, 18, 6);
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.moveTo(14, 0);
+        ctx.lineTo(-8, -4.5);
+        ctx.lineTo(-4, 0);
+        ctx.lineTo(-8, 4.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(-4, -1.2, 13, 2.4);
+      } else if (fxId.includes("energy-disc") || fxId.includes("sword-slash")) {
+        // Bold crescent blade wave
+        const r = Math.max(12, pr.radius * 0.95);
+        ctx.globalCompositeOperation = "lighter";
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 7;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.arc(-r * 0.45, 0, r, -Math.PI * 0.44, Math.PI * 0.44);
+        ctx.stroke();
+        ctx.strokeStyle = "#fff8dc";
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(-r * 0.45, 0, r + 1.5, -Math.PI * 0.36, Math.PI * 0.36);
+        ctx.stroke();
+      } else {
+        // Glowing talisman / fireball / sunburst orb
+        const r = Math.max(5.5, pr.radius * 0.65);
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#fff8dc";
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.45, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
   render() {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.viewW, this.viewH);
 
     if (this.state === "city") {
-      // Transparent canvas over painted city-bg.webp with rising embers
       ctx.save();
       for (const m of this.embers) {
         ctx.globalAlpha = m.alpha * (0.65 + 0.35 * Math.sin(m.phase));
         ctx.fillStyle = m.gold ? "#ffdc6b" : "#ff6b33";
-        ctx.beginPath();
-        ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.fillRect(m.x - m.r, m.y - m.r, m.r * 2, m.r * 2);
       }
       ctx.restore();
       return;
@@ -1943,7 +2417,7 @@ export class GameEngine {
       ctx.translate(-this.viewW / 2, -this.viewH / 2);
     }
 
-    // 1. Painted stone battlefield
+    // 1. Painted stone battlefield & GPU braziers
     ctx.imageSmoothingEnabled = true;
     this.arena.drawBackground(ctx, camLeft, camTop, this.viewW, this.viewH, this.map.theme, this.time);
 
@@ -1951,54 +2425,76 @@ export class GameEngine {
     for (const sh of this.baguaShrines) {
       const x = sh.x - camLeft;
       const y = sh.y - camTop;
-      ctx.save();
       ctx.strokeStyle = sh.cd > 0 ? "rgba(126,247,222,0.22)" : "#7ef7de";
       ctx.lineWidth = 2;
       ctx.beginPath(); ctx.ellipse(x, y, sh.r, sh.r * 0.72, 0, 0, Math.PI * 2); ctx.stroke();
       ctx.fillStyle = sh.cd > 0 ? "rgba(60,217,171,0.05)" : "rgba(60,217,171,0.16)";
       ctx.fill();
-      ctx.restore();
     }
+    const voidGlow = getGlowSprite("void");
     for (const rf of this.rifts) {
       const x = rf.x - camLeft;
       const y = rf.y - camTop;
-      const g = ctx.createRadialGradient(x, y, 4, x, y, rf.r);
-      g.addColorStop(0, "rgba(14,4,18,0.85)");
-      g.addColorStop(0.7, "rgba(156,22,52,0.35)");
-      g.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.ellipse(x, y, rf.r, rf.r * 0.72, 0, 0, Math.PI * 2); ctx.fill();
+      if (voidGlow) ctx.drawImage(voidGlow, x - rf.r, y - rf.r * 0.72, rf.r * 2, rf.r * 1.44);
     }
     for (const tg of this.telegraphs) {
       const pct = 1 - tg.timer / tg.maxTimer;
       const x = tg.x - camLeft;
       const y = tg.y - camTop;
-      ctx.save();
       ctx.strokeStyle = tg.kind === "lightning" ? "#ffdc6b" : "#ff4038";
       ctx.lineWidth = 1.6;
       ctx.beginPath(); ctx.ellipse(x, y, tg.radius, tg.radius * 0.72, 0, 0, Math.PI * 2); ctx.stroke();
       ctx.fillStyle = tg.kind === "lightning" ? `rgba(255,220,107,${0.12 + pct * 0.25})` : `rgba(255,64,56,${0.14 + pct * 0.28})`;
       ctx.beginPath(); ctx.ellipse(x, y, tg.radius * pct, tg.radius * 0.72 * pct, 0, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Ground tap-to-move / target-lock / dash markers
+    for (let i = 0; i < this.groundMarkers.length; i++) {
+      const gm = this.groundMarkers[i];
+      const t = gm.life / gm.maxLife;
+      const gx = gm.x - camLeft;
+      const gy = gm.y - camTop;
+      const r = gm.kind === "target" ? 16 + (1 - t) * 10 : gm.kind === "dash" ? 12 + (1 - t) * 20 : 10 + (1 - t) * 14;
+      ctx.save();
+      ctx.globalAlpha = t * 0.9;
+      ctx.strokeStyle = gm.kind === "target" ? "#ff4d3d" : gm.kind === "dash" ? "#62c5ff" : "#ffdc6b";
+      ctx.lineWidth = gm.kind === "target" ? 2.2 : 1.8;
+      ctx.beginPath();
+      ctx.ellipse(gx, gy, r, r * 0.62, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.beginPath();
+      ctx.moveTo(gx, gy - 4);
+      ctx.lineTo(gx + 4, gy);
+      ctx.lineTo(gx, gy + 4);
+      ctx.lineTo(gx - 4, gy);
+      ctx.closePath();
+      ctx.fill();
       ctx.restore();
     }
 
-    // 3. Back pixelfx pass
+    // 3. Back pixelfx pass (smart-skipped when no ground-plane FX active!)
     this.fx.renderLayers(camLeft, camTop);
-    ctx.imageSmoothingEnabled = false;
-    this.fx.compositeBack(ctx, 0.9);
-    ctx.imageSmoothingEnabled = true;
+    if (this.fx.hasBackDraw) {
+      ctx.imageSmoothingEnabled = false;
+      this.fx.compositeBack(ctx, 0.9);
+      ctx.imageSmoothingEnabled = true;
+    }
 
     // 4. Pickups
-    for (const g of this.pickups) {
+    for (let i = 0; i < this.pickups.length; i++) {
+      const g = this.pickups[i];
       const gx = g.x - camLeft;
       const gy = g.y - camTop;
+      const s = g.kind === "xp" ? 3.0 : 4.6;
       ctx.fillStyle = g.kind === "jade" ? "#ffdc6b" : g.kind === "soul" ? "#ff8d33" : "#48e6bc";
-      ctx.beginPath(); ctx.arc(gx, gy - 3, g.kind === "xp" ? 3.2 : 5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(gx, gy - 3, s, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = "#10090c"; ctx.lineWidth = 1; ctx.stroke();
     }
 
-    // 5. Depth-sorted actors (hero, enemies, allies)
-    const drawList = [];
+    // 5. Depth-sorted actors (reuse pre-allocated array)
+    const drawList = this._drawList;
+    drawList.length = 0;
     drawList.push({ y: this.player.y, kind: "player" });
     for (let i = 0; i < this.enemies.length; i++) {
       if (!this.enemies[i].dead) drawList.push({ y: this.enemies[i].y, kind: "enemy", obj: this.enemies[i] });
@@ -2009,7 +2505,8 @@ export class GameEngine {
     drawList.sort((a, b) => a.y - b.y);
 
     // Dash ghost afterimages
-    for (const gh of this.dashGhosts) {
+    for (let i = 0; i < this.dashGhosts.length; i++) {
+      const gh = this.dashGhosts[i];
       const gspr = getChibiSprite(gh.key);
       if (!gspr.ready) continue;
       const gx = gh.x - camLeft;
@@ -2032,8 +2529,59 @@ export class GameEngine {
       else this.drawAlly(ctx, it.obj, camLeft, camTop);
     }
 
+    // GPU Charge Cleave aura ring around hero
+    if (this.charge.active) {
+      const px = this.player.x - camLeft;
+      const py = this.player.y - camTop - 12;
+      const pct = this.charge.pct;
+      const full = pct >= 0.98;
+      const r = 24 + pct * 22;
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.strokeStyle = full ? "#fff4cf" : "rgba(255,212,96,0.88)";
+      ctx.lineWidth = full ? 4.5 : 3.2;
+      ctx.beginPath();
+      ctx.arc(px, py, r, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 0.25 + pct * 0.35;
+      ctx.strokeStyle = full ? "#ffdc6b" : "#ff8c3a";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(px, py + 12, r * 1.45, r * 0.92, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // GPU Painted Player Projectiles
+    this.drawPlayerProjs(ctx, camLeft, camTop);
+
+    // Calligraphic swipe EX slash trails
+    for (let i = 0; i < this.swipeTrails.length; i++) {
+      const sw = this.swipeTrails[i];
+      const t = sw.life / sw.maxLife;
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.lineCap = "round";
+      ctx.globalAlpha = t * 0.65;
+      ctx.strokeStyle = "#ff9b42";
+      ctx.lineWidth = 10 * t;
+      ctx.beginPath();
+      ctx.moveTo(sw.x0 - camLeft, sw.y0 - camTop - 6);
+      ctx.lineTo(sw.x1 - camLeft, sw.y1 - camTop - 6);
+      ctx.stroke();
+      ctx.globalAlpha = t;
+      ctx.strokeStyle = "#fff8dc";
+      ctx.lineWidth = 3.2 * t;
+      ctx.beginPath();
+      ctx.moveTo(sw.x0 - camLeft, sw.y0 - camTop - 6);
+      ctx.lineTo(sw.x1 - camLeft, sw.y1 - camTop - 6);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Luminous painted crescent slash arcs
-    for (const arc of this.slashArcs) {
+    for (let i = 0; i < this.slashArcs.length; i++) {
+      const arc = this.slashArcs[i];
       const t = arc.life / arc.maxLife;
       const ax = arc.x - camLeft;
       const ay = arc.y - camTop;
@@ -2059,6 +2607,15 @@ export class GameEngine {
       ctx.restore();
     }
 
+    // Lightweight pooled GPU particles
+    for (let i = 0; i < this.particles.length; i++) {
+      const pt = this.particles[i];
+      ctx.globalAlpha = clamp(pt.life / pt.maxLife, 0, 1);
+      ctx.fillStyle = pt.color;
+      ctx.fillRect(pt.x - camLeft - pt.size * 0.5, pt.y - camTop - pt.size * 0.5, pt.size, pt.size);
+    }
+    ctx.globalAlpha = 1;
+
     // Orbiting blades visual
     if (this.player.stats.orbitBlades > 0) {
       for (let i = 0; i < this.player.stats.orbitBlades; i++) {
@@ -2078,7 +2635,8 @@ export class GameEngine {
     }
 
     // Enemy projectiles
-    for (const pr of this.enemyProjs) {
+    for (let i = 0; i < this.enemyProjs.length; i++) {
+      const pr = this.enemyProjs[i];
       const px = pr.x - camLeft;
       const py = pr.y - camTop;
       ctx.fillStyle = pr.caster ? "#ff667a" : "#f5e3c6";
@@ -2086,27 +2644,30 @@ export class GameEngine {
       ctx.strokeStyle = "#1a0a0c"; ctx.lineWidth = 1.2; ctx.stroke();
     }
 
-    // 6. Front pixelfx pass (sharp pixels + additive bloom!)
-    ctx.imageSmoothingEnabled = false;
-    this.fx.compositeFront(ctx, 1.0);
-    ctx.imageSmoothingEnabled = true;
+    // 6. Front pixelfx pass (smart-skipped when idle!)
+    if (this.fx.hasFrontDraw) {
+      ctx.imageSmoothingEnabled = false;
+      this.fx.compositeFront(ctx, 1.0);
+      ctx.imageSmoothingEnabled = true;
+    }
 
     // 7. Ambient motes
     this.arena.drawAmbientMotes(ctx, camLeft, camTop, this.viewW, this.viewH, this.map.theme);
 
-    // 8. Floating damage numbers (bold outlined)
+    // 8. Floating damage numbers (fast 1px shadow fillText instead of expensive strokeText)
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    for (const t of this.texts) {
-      const alpha = clamp(t.life / t.maxLife * 1.4, 0, 1);
-      ctx.globalAlpha = alpha;
+    for (let i = 0; i < this.texts.length; i++) {
+      const t = this.texts[i];
+      ctx.globalAlpha = clamp((t.life / t.maxLife) * 1.4, 0, 1);
       const fs = Math.round(11.5 * t.scale);
       ctx.font = `900 ${fs}px "Noto Serif SC", serif`;
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = "#14090a";
-      ctx.strokeText(t.text, t.x - camLeft, t.y - camTop);
+      const tx = t.x - camLeft;
+      const ty = t.y - camTop;
+      ctx.fillStyle = "#12080a";
+      ctx.fillText(t.text, tx + 1, ty + 1);
       ctx.fillStyle = t.color;
-      ctx.fillText(t.text, t.x - camLeft, t.y - camTop);
+      ctx.fillText(t.text, tx, ty);
     }
     ctx.globalAlpha = 1;
     ctx.restore();
@@ -2117,13 +2678,10 @@ export class GameEngine {
     const x = p.x - camLeft;
     const y = p.y - camTop;
 
-    // Super Mode aura
+    // Super Mode aura (cached glow sprite)
     if (this.superTimer > 0) {
-      const g = ctx.createRadialGradient(x, y - 12, 4, x, y - 12, 38);
-      g.addColorStop(0, "rgba(255,220,107,0.52)");
-      g.addColorStop(1, "rgba(255,140,36,0)");
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.ellipse(x, y - 6, 38, 24, 0, 0, Math.PI * 2); ctx.fill();
+      const g = getGlowSprite("gold");
+      if (g) ctx.drawImage(g, x - 42, y - 38, 84, 52);
     }
     // Ground contact shadow
     ctx.fillStyle = "rgba(0,0,0,0.48)";
@@ -2145,13 +2703,18 @@ export class GameEngine {
     const dh = targetH;
     const flipX = (p.facing < 0 ? -1 : 1) * (spr.flipNative ? -1 : 1);
 
-    // Skeletal procedural motion: idle breathe, run hop/tilt, slash lunge/squash, dash stretch
     let ox = 0;
     let oy = 0;
     let sx = 1;
     let sy = 1;
     let rot = 0;
-    if (p.pose === "run") {
+    if (p.pose === "charge") {
+      const pulse = Math.sin(p.animTime * 28) * 0.03;
+      sy = 0.86 + pulse;
+      sx = 1.14 - pulse;
+      ox = -p.facing * 2;
+      rot = -p.facing * 0.08;
+    } else if (p.pose === "run") {
       const s = Math.sin(p.animTime * 13);
       oy = -Math.abs(s) * 4.2;
       rot = s * 0.085;
@@ -2186,14 +2749,15 @@ export class GameEngine {
     const y = e.y - camTop;
     if (x < -90 || x > this.viewW + 90 || y < -90 || y > this.viewH + 90) return;
 
-    // Pulsing crimson/gold ground aura beneath Bosses
+    // Boss ground aura (cached glow sprite)
     if (e.isBoss) {
-      const pulse = 0.88 + Math.sin(this.elapsed * (e.enraged ? 12 : 5)) * 0.12;
-      const g = ctx.createRadialGradient(x, y - 4, 6, x, y - 4, 42 * pulse);
-      g.addColorStop(0, e.enraged ? "rgba(255,48,68,0.52)" : "rgba(232,140,42,0.4)");
-      g.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.ellipse(x, y - 2, 42 * pulse, 20 * pulse, 0, 0, Math.PI * 2); ctx.fill();
+      const pulse = 0.9 + Math.sin(this.elapsed * (e.enraged ? 12 : 5)) * 0.1;
+      const g = getGlowSprite(e.enraged ? "crimson" : "gold");
+      if (g) {
+        const rw = 44 * pulse;
+        const rh = 22 * pulse;
+        ctx.drawImage(g, x - rw, y - rh - 2, rw * 2, rh * 2);
+      }
     }
 
     ctx.fillStyle = "rgba(0,0,0,0.44)";
@@ -2229,12 +2793,12 @@ export class GameEngine {
       }
     }
 
-    const img = e.hitFlash > 0 ? spr.flash : spr.normal;
+    // ZERO ctx.filter! Use pre-baked frost-blue tint canvas when chilled.
+    const img = e.hitFlash > 0 ? spr.flash : e.chillTimer > 0 ? (spr.chill || spr.normal) : spr.normal;
     ctx.save();
     ctx.translate(x, y + oy);
     ctx.rotate(rot);
     ctx.scale(flipX * sx, sy);
-    if (e.chillTimer > 0) ctx.filter = "hue-rotate(155deg) saturate(1.4)";
     ctx.drawImage(img, -dw / 2, -dh, dw, dh);
     ctx.restore();
 
@@ -2243,7 +2807,6 @@ export class GameEngine {
       ctx.fillRect(x - 10, y - dh - 4, 20, 2.5);
     }
 
-    // Mini HP bar for injured elites/chests/barrels/regular foes
     if (!e.isBoss && e.hp < e.maxHp) {
       const bw = e.isElite || e.isChest ? 32 : 20;
       const by = y - dh - 2;
@@ -2264,10 +2827,10 @@ export class GameEngine {
     const dw = targetH * (spr.w / spr.h);
     const dh = targetH;
     const oy = -Math.abs(Math.sin(a.animPhase)) * 3;
+    const img = a.kind !== "wolf" ? (spr.spirit || spr.normal) : spr.normal;
     ctx.save();
     ctx.globalAlpha = 0.88;
-    if (a.kind !== "wolf") ctx.filter = "hue-rotate(120deg) saturate(1.5) brightness(1.15)";
-    ctx.drawImage(spr.normal, x - dw / 2, y + oy - dh, dw, dh);
+    ctx.drawImage(img, x - dw / 2, y + oy - dh, dw, dh);
     ctx.restore();
   }
 }

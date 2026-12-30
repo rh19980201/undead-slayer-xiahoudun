@@ -114,9 +114,9 @@ export class CityManager {
     this.el.innerHTML = `
       <div class="city-top">
         <div class="brand-lockup">
-          <div class="vermilion-seal">V4</div>
+          <div class="vermilion-seal">V4.2</div>
           <div class="brand-title">幽冥三国</div>
-          <div class="brand-sub">V4.1 手绘Q版 · 离线横屏割草</div>
+          <div class="brand-sub">V4.2 原版夏侯惇手势 · 60帧横屏割草</div>
         </div>
         <div class="power-badge">
           <span>当前战力</span>
@@ -887,6 +887,7 @@ export class CityManager {
 
   // ---------- 6. Settings & Offline Backup/Restore Modal ----------
   renderSettingsModal() {
+    const isJoy = this.save.controlMode === "joystick";
     const body = this.buildPanel(
       "存档设置",
       "",
@@ -894,11 +895,15 @@ export class CityManager {
       <div class="split-2col">
         <div class="scroll-pane" style="display:flex;flex-direction:column;gap:8px;">
           <div class="node-card" style="flex-direction:row;align-items:center;">
+            <div><strong>操作模式</strong><small style="display:block">${isJoy ? "全左侧浮动大摇杆（大热区随手点按）" : "原版夏侯惇单指手势（点地/双击/划屏EX/长按蓄力）"}</small></div>
+            <button class="plaque-btn sm jade" id="set-ctrl">${isJoy ? "切单指手势" : "切浮动摇杆"}</button>
+          </div>
+          <div class="node-card" style="flex-direction:row;align-items:center;">
             <div><strong>战场音效</strong><small style="display:block">Web Audio 零依赖合成打击与五声配乐</small></div>
             <button class="plaque-btn sm ${this.save.muted ? "" : "jade"}" id="set-mute">${this.save.muted ? "已静音" : "开启中"}</button>
           </div>
           <div class="node-card" style="flex-direction:row;align-items:center;">
-            <div><strong>同屏怪物上限</strong><small style="display:block">${this.save.quality === "eco" ? "流畅模式（70 敌军）" : "高画质（110 敌军）"}</small></div>
+            <div><strong>画质与敌军上限</strong><small style="display:block">${this.save.quality === "eco" ? "流畅模式（48 敌军 · 极致省电60帧）" : "高画质（75 敌军 · 高清粒子）"}</small></div>
             <button class="plaque-btn sm primary" id="set-qual">${this.save.quality === "eco" ? "切高画质" : "切流畅"}</button>
           </div>
           <div class="node-card">
@@ -919,6 +924,11 @@ export class CityManager {
       `
     );
 
+    body.querySelector("#set-ctrl").addEventListener("click", () => {
+      this.save.controlMode = this.save.controlMode === "joystick" ? "gesture" : "joystick";
+      writeSave(this.save);
+      this.renderSettingsModal();
+    });
     body.querySelector("#set-mute").addEventListener("click", () => {
       this.save.muted = !this.save.muted;
       this.engine.sfx.muted = this.save.muted;
@@ -929,6 +939,7 @@ export class CityManager {
     body.querySelector("#set-qual").addEventListener("click", () => {
       this.save.quality = this.save.quality === "eco" ? "high" : "eco";
       writeSave(this.save);
+      this.engine.resize();
       this.renderSettingsModal();
     });
     const ta = body.querySelector("#save-json");

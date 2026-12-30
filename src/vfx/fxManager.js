@@ -7,41 +7,55 @@ export const PORTRAIT_H = 480;
 export const LANDSCAPE_W = 480;
 export const LANDSCAPE_H = 270;
 
-const MAX_ACTIVE_FX = 30;
 const LOW_PRIORITY_IDS = new Set([
   "impacts/hit-spark",
   "spawn/poof",
   "pickups/collect-burst",
 ]);
 
+const BACK_LAYER_IDS = new Set([
+  "arcane/rune-circle",
+  "arcane/magic-circle-cast",
+  "fire/fire-ring",
+  "shadow/black-hole",
+  "spawn/spawn-portal",
+  "nature/quake",
+  "holy/heal-aoe",
+]);
+
 export class FxManager {
-  constructor(width = PORTRAIT_W, height = PORTRAIT_H) {
+  constructor(width = PORTRAIT_W, height = PORTRAIT_H, scale = 1) {
     this.active = [];
     this.ambient = [];
     this.nextSeed = 1;
     this.hasBackDraw = false;
     this.hasFrontDraw = false;
-    this.resize(width, height);
+    this.scale = scale;
+    this.maxActive = 12;
+    this.resize(width, height, scale);
   }
 
-  resize(width, height) {
-    this.w = width;
-    this.h = height;
-    this.backFrame = createFrame(width, height);
-    this.frontFrame = createFrame(width, height);
+  resize(width, height, scale = this.scale) {
+    this.viewW = width;
+    this.viewH = height;
+    this.scale = scale;
+    this.w = Math.max(120, Math.round(width * scale));
+    this.h = Math.max(80, Math.round(height * scale));
+    this.backFrame = createFrame(this.w, this.h);
+    this.frontFrame = createFrame(this.w, this.h);
 
     this.colorCanvas = document.createElement("canvas");
-    this.colorCanvas.width = width;
-    this.colorCanvas.height = height;
+    this.colorCanvas.width = this.w;
+    this.colorCanvas.height = this.h;
     this.colorCtx = this.colorCanvas.getContext("2d", { willReadFrequently: false });
-    this.colorImg = this.colorCtx.createImageData(width, height);
+    this.colorImg = this.colorCtx.createImageData(this.w, this.h);
     this.colorU32 = new Uint32Array(this.colorImg.data.buffer);
 
     this.lightCanvas = document.createElement("canvas");
-    this.lightCanvas.width = width;
-    this.lightCanvas.height = height;
+    this.lightCanvas.width = this.w;
+    this.lightCanvas.height = this.h;
     this.lightCtx = this.lightCanvas.getContext("2d", { willReadFrequently: false });
-    this.lightImg = this.lightCtx.createImageData(width, height);
+    this.lightImg = this.lightCtx.createImageData(this.w, this.h);
     this.lightU32 = new Uint32Array(this.lightImg.data.buffer);
   }
 
@@ -53,12 +67,18 @@ export class FxManager {
     this.ambient.length = 0;
   }
 
+  move(item, wx, wy) {
+    if (!item?.fx?.options) return;
+    item.fx.options.x = Math.round(wx * this.scale);
+    item.fx.options.y = Math.round(wy * this.scale);
+  }
+
   spawn(id, opts = {}) {
     const entry = FX_CATALOG[id];
     if (!entry) return null;
 
     const isLow = LOW_PRIORITY_IDS.has(id);
-    if (this.active.length >= MAX_ACTIVE_FX) {
+    if (this.active.length >= this.maxActive) {
       let evictIdx = this.active.findIndex((item) => item.low);
       if (evictIdx === -1) {
         if (isLow) return null;
@@ -73,11 +93,16 @@ export class FxManager {
       ...opts,
       seed,
     };
+    if (typeof merged.x === "number") merged.x = Math.round(merged.x * this.scale);
+    if (typeof merged.y === "number") merged.y = Math.round(merged.y * this.scale);
+    if (typeof merged.reach === "number") merged.reach = Math.round(merged.reach * this.scale);
+
     const fx = createFx(entry.mod, merged);
     const item = {
       id,
       fx,
       low: isLow,
+      isBack: BACK_LAYER_IDS.has(id),
       screenSpace: Boolean(entry.screenSpace || opts.screenSpace),
       maxLife: opts.maxLife ?? (entry.mod.meta?.loop ? 4 : Infinity),
       age: 0,
@@ -97,8 +122,12 @@ export class FxManager {
       ...opts,
       seed,
     };
+    const wx = merged.x ?? 0;
+    const wy = merged.y ?? 0;
+    if (typeof merged.x === "number") merged.x = Math.round(merged.x * this.scale);
+    if (typeof merged.y === "number") merged.y = Math.round(merged.y * this.scale);
     const fx = createFx(entry.mod, merged);
-    const item = { id, fx, x: opts.x ?? 0, y: opts.y ?? 0 };
+    const item = { id, fx, x: wx, y: wy, isBack: BACK_LAYER_IDS.has(id) };
     this.ambient.push(item);
     return item;
   }
@@ -111,9 +140,9 @@ export class FxManager {
       const a = this.ambient[i];
       if (
         a.x >= camLeft - margin &&
-        a.x <= camLeft + this.w + margin &&
+        a.x <= camLeft + this.viewW + margin &&
         a.y >= camTop - margin &&
-        a.y <= camTop + this.h + margin
+        a.y <= camTop + this.viewH + margin
       ) {
         a.fx.update(dt);
       }
@@ -125,10 +154,7 @@ export class FxManager {
       item.age += step;
       if (item.follow) {
         const pos = item.follow();
-        if (pos) {
-          item.fx.options.x = Math.round(pos.x);
-          item.fx.options.y = Math.round(pos.y);
-        }
+        if (pos) this.move(item, pos.x, pos.y);
       }
       if (item.age >= item.maxLife) {
         item.fx.stop();
@@ -141,33 +167,56 @@ export class FxManager {
   }
 
   renderLayers(camLeft, camTop) {
-    const ox = Math.floor(camLeft);
-    const oy = Math.floor(camTop);
+    if (this.active.length === 0 && this.ambient.length === 0) {
+      this.hasBackDraw = false;
+      this.hasFrontDraw = false;
+      return;
+    }
+
+    const ox = Math.floor(camLeft * this.scale);
+    const oy = Math.floor(camTop * this.scale);
     const margin = 140;
 
-    this.backFrame.ox = ox;
-    this.backFrame.oy = oy;
+    let hasBackCandidate = false;
+    for (let i = 0; i < this.active.length; i++) {
+      if (this.active[i].isBack) { hasBackCandidate = true; break; }
+    }
+    if (!hasBackCandidate) {
+      for (let i = 0; i < this.ambient.length; i++) {
+        if (this.ambient[i].isBack) { hasBackCandidate = true; break; }
+      }
+    }
+
+    this.hasBackDraw = false;
+    this.hasFrontDraw = false;
+
+    if (hasBackCandidate) {
+      this.backFrame.ox = ox;
+      this.backFrame.oy = oy;
+      clearFrame(this.backFrame);
+    }
+
     this.frontFrame.ox = ox;
     this.frontFrame.oy = oy;
-
-    clearFrame(this.backFrame);
     clearFrame(this.frontFrame);
 
-    let drewBack = false;
     let drewFront = false;
+    let drewBack = false;
 
     for (let i = 0; i < this.ambient.length; i++) {
       const a = this.ambient[i];
       if (
-        a.x < ox - margin ||
-        a.x > ox + this.w + margin ||
-        a.y < oy - margin ||
-        a.y > oy + this.h + margin
+        a.x < camLeft - margin ||
+        a.x > camLeft + this.viewW + margin ||
+        a.y < camTop - margin ||
+        a.y > camTop + this.viewH + margin
       ) {
         continue;
       }
-      a.fx.draw(this.backFrame, "back");
-      drewBack = true;
+      if (hasBackCandidate) {
+        a.fx.draw(this.backFrame, "back");
+        drewBack = true;
+      }
       a.fx.draw(this.frontFrame, "front");
       drewFront = true;
     }
@@ -178,8 +227,10 @@ export class FxManager {
         item.fx.options.x = ox + Math.floor(this.w / 2);
         item.fx.options.y = oy + Math.floor(this.h / 2);
       }
-      item.fx.draw(this.backFrame, "back");
-      drewBack = true;
+      if (hasBackCandidate && item.isBack) {
+        item.fx.draw(this.backFrame, "back");
+        drewBack = true;
+      }
       item.fx.draw(this.frontFrame, "front");
       drewFront = true;
     }
@@ -192,7 +243,7 @@ export class FxManager {
     // 1. Opaque/dithered pixel color layer via zero-loop Uint32Array memcpy
     this.colorU32.set(frame.color);
     this.colorCtx.putImageData(this.colorImg, 0, 0);
-    targetCtx.drawImage(this.colorCanvas, 0, 0);
+    targetCtx.drawImage(this.colorCanvas, 0, 0, this.viewW, this.viewH);
 
     // 2. Hardware-accelerated TRUE additive light glow layer ('lighter')
     this.lightU32.set(frame.light);
@@ -200,7 +251,7 @@ export class FxManager {
     targetCtx.save();
     targetCtx.globalCompositeOperation = "lighter";
     targetCtx.globalAlpha = lightAlpha;
-    targetCtx.drawImage(this.lightCanvas, 0, 0);
+    targetCtx.drawImage(this.lightCanvas, 0, 0, this.viewW, this.viewH);
     targetCtx.restore();
   }
 

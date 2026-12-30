@@ -1,17 +1,18 @@
-// V4.0 Chapter Arenas (6 Distinct Painted Maps backed by ./assets/arena-stone.webp)
-// Includes real terrain props: explosive barrels, Bagua buff shrines, cursed rifts!
+// V4.2 Chapter Arenas (6 Distinct Painted Maps backed by ./assets/arena-stone.webp)
+// Includes real terrain props & fast GPU braziers using cached radial glow sprites!
+import { getGlowSprite } from "./sprites.js";
 
 export const ARENA_W = 1120;
 export const ARENA_H = 820;
 export const ARENA_WALL = 54;
 
 const THEMES = {
-  yellow_turban: { bg: "#292319", tint: "rgba(138, 108, 32, 0.25)", wall: "#473c26", wallTop: "#6b5a3a", banner: "#c99a24", trim: "#7ef7de", ringCol: "rgba(255, 224, 92, 0.42)", glowA: "rgba(255, 210, 82, 0.34)", glowB: "rgba(72, 230, 188, 0.28)", mote: "#ffe875" },
-  hulao: { bg: "#2b201c", tint: "rgba(128, 52, 28, 0.28)", wall: "#47332b", wallTop: "#6b4d40", banner: "#b82d20", trim: "#f0c265", ringCol: "rgba(255, 162, 66, 0.4)", glowA: "rgba(255, 138, 42, 0.36)", glowB: "rgba(255, 86, 32, 0.24)", mote: "#ff9b42" },
-  chibi: { bg: "#291815", tint: "rgba(148, 36, 20, 0.32)", wall: "#3b2318", wallTop: "#633b28", banner: "#cc2d22", trim: "#f0c265", ringCol: "rgba(255, 132, 58, 0.4)", glowA: "rgba(255, 110, 38, 0.4)", glowB: "rgba(255, 64, 38, 0.28)", mote: "#ff8c3a" },
-  changban: { bg: "#1f2733", tint: "rgba(38, 68, 96, 0.28)", wall: "#333a47", wallTop: "#4f596b", banner: "#2878b8", trim: "#9ee3ff", ringCol: "rgba(158, 227, 255, 0.38)", glowA: "rgba(98, 197, 255, 0.3)", glowB: "rgba(158, 227, 255, 0.22)", mote: "#b8eaff" },
-  wuzhang: { bg: "#1b2926", tint: "rgba(34, 86, 72, 0.28)", wall: "#2e403b", wallTop: "#48635c", banner: "#25967a", trim: "#ffdc6b", ringCol: "rgba(126, 247, 222, 0.44)", glowA: "rgba(60, 217, 171, 0.32)", glowB: "rgba(255, 224, 92, 0.24)", mote: "#7ef7de" },
-  mausoleum: { bg: "#24141e", tint: "rgba(116, 24, 52, 0.34)", wall: "#3d202e", wallTop: "#63364b", banner: "#b81d34", trim: "#ffdc6b", ringCol: "rgba(255, 92, 118, 0.4)", glowA: "rgba(255, 64, 92, 0.34)", glowB: "rgba(255, 200, 92, 0.25)", mote: "#ff6b82" },
+  yellow_turban: { bg: "#292319", tint: "rgba(138, 108, 32, 0.25)", wall: "#473c26", wallTop: "#6b5a3a", banner: "#c99a24", trim: "#7ef7de", ringCol: "rgba(255, 224, 92, 0.42)", glowKey: "gold", flameOuter: "#ff7f24", flameInner: "#ffe875", mote: "#ffe875" },
+  hulao: { bg: "#2b201c", tint: "rgba(128, 52, 28, 0.28)", wall: "#47332b", wallTop: "#6b4d40", banner: "#b82d20", trim: "#f0c265", ringCol: "rgba(255, 162, 66, 0.4)", glowKey: "gold", flameOuter: "#ff5c1a", flameInner: "#ffdc6b", mote: "#ff9b42" },
+  chibi: { bg: "#291815", tint: "rgba(148, 36, 20, 0.32)", wall: "#3b2318", wallTop: "#633b28", banner: "#cc2d22", trim: "#f0c265", ringCol: "rgba(255, 132, 58, 0.4)", glowKey: "crimson", flameOuter: "#ff4824", flameInner: "#ffdc6b", mote: "#ff8c3a" },
+  changban: { bg: "#1f2733", tint: "rgba(38, 68, 96, 0.28)", wall: "#333a47", wallTop: "#4f596b", banner: "#2878b8", trim: "#9ee3ff", ringCol: "rgba(158, 227, 255, 0.38)", glowKey: "frost", flameOuter: "#3aa8ff", flameInner: "#dcf5ff", mote: "#b8eaff" },
+  wuzhang: { bg: "#1b2926", tint: "rgba(34, 86, 72, 0.28)", wall: "#2e403b", wallTop: "#48635c", banner: "#25967a", trim: "#ffdc6b", ringCol: "rgba(126, 247, 222, 0.44)", glowKey: "jade", flameOuter: "#28d6a4", flameInner: "#d4fff0", mote: "#7ef7de" },
+  mausoleum: { bg: "#24141e", tint: "rgba(116, 24, 52, 0.34)", wall: "#3d202e", wallTop: "#63364b", banner: "#b81d34", trim: "#ffdc6b", ringCol: "rgba(255, 92, 118, 0.4)", glowKey: "void", flameOuter: "#e63b64", flameInner: "#ffdc8a", mote: "#ff6b82" },
 };
 
 export class ArenaRenderer {
@@ -25,7 +26,7 @@ export class ArenaRenderer {
     };
     this.stoneImg.src = "./assets/arena-stone.webp";
     this.decals = [];
-    this.motes = Array.from({ length: 46 }, () => ({
+    this.motes = Array.from({ length: 24 }, () => ({
       x: Math.random() * ARENA_W,
       y: Math.random() * ARENA_H,
       vx: (Math.random() - 0.5) * 18,
@@ -48,7 +49,7 @@ export class ArenaRenderer {
   clearDecals() { this.decals.length = 0; }
   addDecal(kind, x, y, r = 34) {
     this.decals.push({ kind, x, y, r, life: 7 });
-    if (this.decals.length > 28) this.decals.shift();
+    if (this.decals.length > 20) this.decals.shift();
   }
 
   getTerrain(themeKey = "yellow_turban") {
@@ -116,12 +117,21 @@ export class ArenaRenderer {
       ctx.strokeStyle = th.trim; ctx.lineWidth = 1.5; ctx.stroke();
     }
 
+    // Iron brazier tripod stands (pre-baked into terrain)
     for (const s of this.brazierSpots) {
       ctx.fillStyle = "rgba(0,0,0,0.48)";
-      ctx.beginPath(); ctx.ellipse(s.x, s.y + 4, 14, 7, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#3b3033";
-      ctx.fillRect(s.x - 10, s.y - 4, 20, 7);
-      ctx.strokeStyle = th.trim; ctx.lineWidth = 1; ctx.strokeRect(s.x - 10, s.y - 4, 20, 7);
+      ctx.beginPath(); ctx.ellipse(s.x, s.y + 6, 15, 7, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#261b1d";
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(s.x - 8, s.y); ctx.lineTo(s.x - 11, s.y + 7);
+      ctx.moveTo(s.x + 8, s.y); ctx.lineTo(s.x + 11, s.y + 7);
+      ctx.stroke();
+      ctx.fillStyle = "#3b2c2a";
+      ctx.fillRect(s.x - 11, s.y - 6, 22, 7);
+      ctx.strokeStyle = th.trim;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(s.x - 11, s.y - 6, 22, 7);
     }
 
     this.terrainCache.set(themeKey, c);
@@ -171,24 +181,51 @@ export class ArenaRenderer {
     }
     ctx.globalAlpha = 1;
 
-    const flick = 0.92 + Math.sin(time * 9) * 0.08;
-    for (const s of this.brazierSpots) {
-      const gx = s.x - camLeft; const gy = s.y - camTop;
-      if (gx < -100 || gx > viewW + 100 || gy < -100 || gy > viewH + 100) continue;
-      const g = ctx.createRadialGradient(gx, gy, 4, gx, gy, 76 * flick);
-      g.addColorStop(0, th.glowA); g.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = g; ctx.fillRect(gx - 80, gy - 80, 160, 160);
+    // Fast cached radial glow + GPU flickering flames (zero per-frame gradient or CPU pixelfx!)
+    const glow = getGlowSprite(th.glowKey);
+    for (let i = 0; i < this.brazierSpots.length; i++) {
+      const s = this.brazierSpots[i];
+      const gx = s.x - camLeft;
+      const gy = s.y - camTop;
+      if (gx < -90 || gx > viewW + 90 || gy < -90 || gy > viewH + 90) continue;
+      const f = Math.sin(time * 13 + i * 2.1);
+      const r = 68 + f * 6;
+      if (glow) {
+        ctx.globalAlpha = 0.65 + f * 0.1;
+        ctx.drawImage(glow, gx - r, gy - r - 6, r * 2, r * 2);
+        ctx.globalAlpha = 1;
+      }
+      // Outer teardrop flame
+      const fh = 22 + f * 4;
+      const sway = Math.sin(time * 9 + i * 1.7) * 2.4;
+      ctx.fillStyle = th.flameOuter;
+      ctx.beginPath();
+      ctx.moveTo(gx - 8, gy - 5);
+      ctx.quadraticCurveTo(gx - 10, gy - 14, gx + sway, gy - 5 - fh);
+      ctx.quadraticCurveTo(gx + 10, gy - 14, gx + 8, gy - 5);
+      ctx.closePath();
+      ctx.fill();
+      // Inner hot core flame
+      ctx.fillStyle = th.flameInner;
+      ctx.beginPath();
+      ctx.moveTo(gx - 4.5, gy - 5);
+      ctx.quadraticCurveTo(gx - 5, gy - 11, gx + sway * 0.6, gy - 5 - fh * 0.62);
+      ctx.quadraticCurveTo(gx + 5, gy - 11, gx + 4.5, gy - 5);
+      ctx.closePath();
+      ctx.fill();
     }
   }
 
   drawAmbientMotes(ctx, camLeft, camTop, viewW, viewH, themeKey) {
     const th = this.getTheme(themeKey);
     ctx.fillStyle = th.mote;
-    for (const m of this.motes) {
-      const mx = m.x - camLeft; const my = m.y - camTop;
+    for (let i = 0; i < this.motes.length; i++) {
+      const m = this.motes[i];
+      const mx = m.x - camLeft;
+      const my = m.y - camTop;
       if (mx < 0 || mx > viewW || my < 0 || my > viewH) continue;
-      ctx.globalAlpha = 0.22 + (Math.sin(m.phase) + 1) * 0.28;
-      ctx.beginPath(); ctx.arc(mx, my, 1.4, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 0.25 + (Math.sin(m.phase) + 1) * 0.26;
+      ctx.fillRect(mx - 1, my - 1, 2.2, 2.2);
     }
     ctx.globalAlpha = 1;
   }

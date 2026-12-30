@@ -9,7 +9,7 @@ on:
       tag:
         description: "Release tag to create/update"
         required: false
-        default: "v4.1.0"
+        default: "v4.2.0"
         type: string
 
 permissions:
@@ -54,7 +54,7 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            TAG="${INPUT_TAG:-v4.1.0}"
+            TAG="${INPUT_TAG:-v4.2.0}"
           else
             TAG="${GITHUB_REF_NAME}"
           fi
@@ -63,17 +63,17 @@ jobs:
             gh release upload "$TAG" "$APK" --clobber
           else
             gh release create "$TAG" "$APK" \
-              --title "《幽冥三国》${TAG} 手绘Q版横屏离线单机版" \
+              --title "《幽冥三国》${TAG} 夏侯惇单指手势60帧版" \
               --notes "$(cat <<'EOF'
-          ## 《幽冥三国》V4.1 手绘Q版强制横屏离线动作割草手游
+          ## 《幽冥三国》V4.2 — 原版《亡灵杀手：夏侯惇》单指手势 & 60 帧性能重构
 
           - **在线试玩（GitHub Pages / 横屏 PWA）**：https://rh19980201.github.io/undead-slayer-xiahoudun/
-          - **Android 安装包**：下载下方 `youming-sanguo-v4.apk`（签名 v2/v3，**零联网权限 / 100% 离线单机**，`sensorLandscape` 强制横屏，适配刘海屏与全面屏）
+          - **Android 安装包**：下载下方 `youming-sanguo-v4.apk`（签名 v2/v3，**零联网权限 / 100% 离线单机**，`sensorLandscape` 强制横屏）
 
-          ### V4.1 美术与手感全面升级
-          1. **55 张厚涂手绘 Q 版透明 WebP 素材全面实装**：4 大名将、7 套夏侯惇装扮外观（可局内实时同步）、12 种三国兵种与魔化首领、15 款圆形技能图标、6 款手绘神兵图标与 5 张章节选关原画卡片。
-          2. **打击感与骨骼动效升级**：新增角色呼吸、奔跑弹跳倾斜、受击挤压动效、残影冲刺、半月剑气斩痕，深度融合 70 款无残影 `patch-gg/pixelfx` 纯代码粒子特效。
-          3. **保留 V4.0 全套离线玩法**：6 大章节 × 6 种挑战模式、40 种肉鸽技能 + 8 大真实进化 + 4 大羁绊组合、60 件装备 + 6 大套装（2/4/6 件效果）、100% 本地离线存档与 JSON 备份恢复。
+          ### V4.2 核心升级
+          1. **原汁原味《亡灵杀手：夏侯惇》单指手势操控**：取消固定小摇杆，支持**点地移动 / 点敌锁敌、按住引导走位、双击极速突进（极限闪避子弹时间）、划屏释放 EX 破军剑气（3 格 EX 气力自动回复）、长按原地蓄力裂地重劈**与 4 段自动连斩，同时保留**全左侧浮动大摇杆**切换开关（主城设置与暂停菜单均可实时切换）。
+          2. **60 帧移动端极致性能优化**：彻底移除掉帧元凶 `ctx.filter`（改为预烘焙冰蓝/幽玉着色画布），消除 8 个常驻 CPU 火盆与每帧 `createRadialGradient`、`strokeText` 与飞弹粒子轰炸；`FxManager` 降采样并智能跳过空帧 `putImageData`，搭配 GPU 轻量粒子池与 DOM 差异缓存，流畅度大幅飙升。
+          3. **精简 5 键大招弧形布局**：移除冗余普攻球，增大技能 1/2/3、闪避与无双大招触控热区，左下角展示 3 枚 EX 气力菱晶与简洁操作提示。
           EOF
           )"
           fi

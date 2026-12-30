@@ -1,6 +1,5 @@
-// V4.1 Forced-Landscape Battle HUD featuring real hand-painted circular skill orbs,
-// chibi hero & boss portraits, touch joystick, Level-Up war-scroll cards with painted icons,
-// Pause overlay, and 10-metric Settlement.
+// V4.2 Forced-Landscape Battle HUD — Authentic《亡灵杀手：夏侯惇》Single-Finger Gesture Pad
+// + Full-Left Floating Big Joystick fallback + 5-orb thumb-friendly cluster + zero DOM thrashing.
 import { getHeroPortraitUrl, getBossPortraitInfo, getSkillIconUrl, SKILL_ICONS } from "../render/sprites.js";
 import { RARITIES } from "../data/equipment.js";
 import { writeSave } from "../data/save.js";
@@ -17,10 +16,13 @@ export class HudManager {
     this.engine = engine;
     this.cb = callbacks;
     this.el = null;
+    this.dom = {};
+    this._prev = {};
     this.overlayEl = null;
     this.toastEl = null;
     this.toastTimer = null;
     this.joyActiveId = null;
+    this.joyOrigin = { x: 0, y: 0 };
     this.lastHeroKey = null;
   }
 
@@ -29,6 +31,8 @@ export class HudManager {
     this.el = document.createElement("div");
     this.el.className = "hud-root";
     this.el.innerHTML = `
+      <div class="gesture-pad" id="gesture-pad" aria-label="手势操作区"></div>
+
       <div class="hud-tl">
         <div class="hud-portrait-frame chibi-frame"><img id="hud-hero-img" alt="武将" /></div>
         <div class="hud-bars">
@@ -66,21 +70,30 @@ export class HudManager {
         <div class="hud-stat-row">
           <span id="hud-time">00:00</span>
           <span>斩 <b id="hud-kills">0</b></span>
+          <span class="fps-chip" id="hud-fps">60</span>
         </div>
         <div class="combo-badge hidden" id="hud-combo">0 连斩</div>
         <div class="super-badge hidden" id="hud-super">无双觉醒 8.0s</div>
         <div class="combo-synergy-strip" id="hud-synergies"></div>
       </div>
 
-      <div class="joy-zone" id="joy-zone">
+      <div class="hud-bl" id="hud-bl">
+        <div class="ex-row">
+          <span class="ex-label">EX气力</span>
+          <div class="ex-pips" id="ex-pips">
+            <span class="ex-pip on"></span>
+            <span class="ex-pip on"></span>
+            <span class="ex-pip on"></span>
+          </div>
+        </div>
+        <div class="gesture-hint">点地移动 · 双击突进 · 划屏EX · 长按蓄力</div>
+      </div>
+
+      <div class="joy-zone hidden" id="joy-zone">
         <div class="joy-base" id="joy-base"><div class="joy-knob" id="joy-knob"></div></div>
       </div>
 
       <div class="hud-br">
-        <button class="action-orb orb-atk" id="orb-atk" aria-label="普攻">
-          <img class="orb-icon-img" src="${SKILL_ICONS.atk}" alt="斩" />
-          <span class="orb-label">斩</span>
-        </button>
         <button class="action-orb orb-s1" id="orb-s1" aria-label="技能一">
           <img class="orb-icon-img" id="ic-s1" alt="技1" />
           <span class="orb-key">1</span>
@@ -110,21 +123,59 @@ export class HudManager {
     `;
     this.root.appendChild(this.el);
 
-    this.el.querySelector("#btn-pause").addEventListener("click", () => this.engine.togglePause());
-    this.el.querySelector("#btn-hud-mute").addEventListener("click", () => {
+    const q = (sel) => this.el.querySelector(sel);
+    this.dom = {
+      gesturePad: q("#gesture-pad"),
+      hudBl: q("#hud-bl"),
+      exPips: [...this.el.querySelectorAll("#ex-pips .ex-pip")],
+      joyZone: q("#joy-zone"),
+      joyBase: q("#joy-base"),
+      joyKnob: q("#joy-knob"),
+      heroImg: q("#hud-hero-img"),
+      heroName: q("#hud-hero-name"),
+      hpNum: q("#hud-hp-num"),
+      hpFill: q("#hud-hp-fill"),
+      shFill: q("#hud-sh-fill"),
+      rageFill: q("#hud-rage-fill"),
+      muteBtn: q("#btn-hud-mute"),
+      lv: q("#hud-lv"),
+      xpFill: q("#hud-xp-fill"),
+      time: q("#hud-time"),
+      kills: q("#hud-kills"),
+      fps: q("#hud-fps"),
+      combo: q("#hud-combo"),
+      sup: q("#hud-super"),
+      synergies: q("#hud-synergies"),
+      icS: [q("#ic-s1"), q("#ic-s2"), q("#ic-s3")],
+      cdS: [q("#cd-s1"), q("#cd-s2"), q("#cd-s3")],
+      cdDodge: q("#cd-dodge"),
+      icUlt: q("#ic-ult"),
+      ultBtn: q("#orb-ult"),
+      ultLbl: q("#ult-lbl"),
+      bossWrap: q("#hud-boss-wrap"),
+      bossImg: q("#hud-boss-img"),
+      bossName: q("#hud-boss-name"),
+      bossHp: q("#hud-boss-hp"),
+      bossFill: q("#hud-boss-fill"),
+    };
+    this._prev = {};
+
+    q("#btn-pause").addEventListener("click", () => this.engine.togglePause());
+    this.dom.muteBtn.addEventListener("click", () => {
       this.engine.sfx.toggleMute();
       this.engine.save.muted = this.engine.sfx.muted;
       writeSave(this.engine.save);
-      this.el.querySelector("#btn-hud-mute").textContent = this.engine.sfx.muted ? "静" : "音";
+      this.dom.muteBtn.textContent = this.engine.sfx.muted ? "静" : "音";
     });
-    this.el.querySelector("#orb-atk").addEventListener("pointerdown", (e) => { e.preventDefault(); this.engine.triggerAttack(); });
-    this.el.querySelector("#orb-s1").addEventListener("pointerdown", (e) => { e.preventDefault(); this.engine.triggerSkill(0); });
-    this.el.querySelector("#orb-s2").addEventListener("pointerdown", (e) => { e.preventDefault(); this.engine.triggerSkill(1); });
-    this.el.querySelector("#orb-s3").addEventListener("pointerdown", (e) => { e.preventDefault(); this.engine.triggerSkill(2); });
-    this.el.querySelector("#orb-dodge").addEventListener("pointerdown", (e) => { e.preventDefault(); this.engine.triggerDodge(); });
-    this.el.querySelector("#orb-ult").addEventListener("pointerdown", (e) => { e.preventDefault(); this.engine.triggerUlt(); });
+    q("#orb-s1").addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); this.engine.triggerSkill(0); });
+    q("#orb-s2").addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); this.engine.triggerSkill(1); });
+    q("#orb-s3").addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); this.engine.triggerSkill(2); });
+    q("#orb-dodge").addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); this.engine.triggerDodge(); });
+    q("#orb-ult").addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); this.engine.triggerUlt(); });
 
+    this.bindGesturePad();
     this.bindJoystick();
+    this.applyControlMode();
     this.lastHeroKey = null;
   }
 
@@ -132,18 +183,50 @@ export class HudManager {
     this.clearOverlay();
     if (this.toastEl) { this.toastEl.remove(); this.toastEl = null; }
     if (this.el) { this.el.remove(); this.el = null; }
+    this.dom = {};
+    this._prev = {};
+  }
+
+  applyControlMode() {
+    if (!this.el) return;
+    const isJoy = this.engine.save.controlMode === "joystick";
+    this.dom.joyZone.classList.toggle("hidden", !isJoy);
+    this.dom.hudBl.classList.toggle("hidden", isJoy);
+    if (!isJoy) {
+      this.joyActiveId = null;
+      this.engine.setJoystick(0, 0);
+    } else {
+      this.engine.clearGestureState?.();
+    }
+  }
+
+  bindGesturePad() {
+    const pad = this.dom.gesturePad;
+    pad.addEventListener("pointerdown", (ev) => {
+      if (this.engine.save.controlMode === "joystick") return;
+      ev.preventDefault();
+      try { pad.setPointerCapture(ev.pointerId); } catch {}
+      this.engine.handleGestureDown(ev.pointerId, ev.clientX, ev.clientY);
+    });
+    pad.addEventListener("pointermove", (ev) => {
+      this.engine.handleGestureMove(ev.pointerId, ev.clientX, ev.clientY);
+    });
+    const end = (ev) => {
+      this.engine.handleGestureUp(ev.pointerId, ev.clientX, ev.clientY);
+    };
+    pad.addEventListener("pointerup", end);
+    pad.addEventListener("pointercancel", end);
   }
 
   bindJoystick() {
-    const zone = this.el.querySelector("#joy-zone");
-    const knob = this.el.querySelector("#joy-knob");
-    const updateFromEvent = (ev) => {
-      const rect = zone.getBoundingClientRect();
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-      const maxR = rect.width * 0.36;
-      let dx = ev.clientX - cx;
-      let dy = ev.clientY - cy;
+    const zone = this.dom.joyZone;
+    const base = this.dom.joyBase;
+    const knob = this.dom.joyKnob;
+    const maxR = 48;
+
+    const updateMove = (ev) => {
+      let dx = ev.clientX - this.joyOrigin.x;
+      let dy = ev.clientY - this.joyOrigin.y;
       const dist = Math.hypot(dx, dy);
       if (dist > maxR) {
         dx = (dx / dist) * maxR;
@@ -155,17 +238,29 @@ export class HudManager {
 
     zone.addEventListener("pointerdown", (ev) => {
       ev.preventDefault();
+      ev.stopPropagation();
       this.joyActiveId = ev.pointerId;
-      zone.setPointerCapture(ev.pointerId);
-      updateFromEvent(ev);
+      try { zone.setPointerCapture(ev.pointerId); } catch {}
+      const rect = zone.getBoundingClientRect();
+      this.joyOrigin = { x: ev.clientX, y: ev.clientY };
+      base.style.left = `${ev.clientX - rect.left - 67}px`;
+      base.style.top = `${ev.clientY - rect.top - 67}px`;
+      base.style.bottom = "auto";
+      base.classList.add("active");
+      knob.style.transform = "translate(0px, 0px)";
+      this.engine.setJoystick(0, 0);
     });
     zone.addEventListener("pointermove", (ev) => {
       if (ev.pointerId !== this.joyActiveId) return;
-      updateFromEvent(ev);
+      updateMove(ev);
     });
     const end = (ev) => {
       if (ev.pointerId !== this.joyActiveId) return;
       this.joyActiveId = null;
+      base.classList.remove("active");
+      base.style.left = "";
+      base.style.top = "";
+      base.style.bottom = "";
       knob.style.transform = "translate(0px, 0px)";
       this.engine.setJoystick(0, 0);
     };
@@ -173,85 +268,116 @@ export class HudManager {
     zone.addEventListener("pointercancel", end);
   }
 
+  _set(key, val, apply) {
+    if (this._prev[key] !== val) {
+      this._prev[key] = val;
+      apply(val);
+    }
+  }
+
   update(d) {
-    if (!this.el) return;
+    if (!this.el || !this.dom.hpNum) return;
+    const dom = this.dom;
     const skinId = this.engine.save.heroSkin || "default";
     const heroKey = `${d.hero.id}_${skinId}`;
     if (this.lastHeroKey !== heroKey) {
       this.lastHeroKey = heroKey;
-      this.el.querySelector("#hud-hero-img").src = getHeroPortraitUrl(d.hero.id, skinId);
-      this.el.querySelector("#hud-hero-name").textContent = d.hero.name;
+      dom.heroImg.src = getHeroPortraitUrl(d.hero.id, skinId);
+      dom.heroName.textContent = d.hero.name;
       for (let i = 0; i < 3; i++) {
         const sk = d.hero.skills[i];
-        const img = this.el.querySelector(`#ic-s${i + 1}`);
-        img.src = sk?.iconUrl ?? getSkillIconUrl(sk?.id);
-        img.alt = sk?.name ?? `技${i + 1}`;
+        dom.icS[i].src = sk?.iconUrl ?? getSkillIconUrl(sk?.id);
+        dom.icS[i].alt = sk?.name ?? `技${i + 1}`;
       }
-      const ultImg = this.el.querySelector("#ic-ult");
-      ultImg.src = d.hero.ultimate?.iconUrl ?? getSkillIconUrl(d.hero.ultimate?.id);
+      dom.icUlt.src = d.hero.ultimate?.iconUrl ?? getSkillIconUrl(d.hero.ultimate?.id);
     }
 
-    this.el.querySelector("#hud-hp-num").textContent = `${d.hp}/${d.maxHp}${d.shield > 0 ? `+${d.shield}` : ""}`;
-    this.el.querySelector("#hud-hp-fill").style.width = `${Math.max(0, Math.min(100, (d.hp / d.maxHp) * 100))}%`;
-    this.el.querySelector("#hud-sh-fill").style.width = `${Math.max(0, Math.min(100, (d.shield / d.maxHp) * 100))}%`;
+    const hpText = `${d.hp}/${d.maxHp}${d.shield > 0 ? `+${d.shield}` : ""}`;
+    this._set("hpText", hpText, (v) => { dom.hpNum.textContent = v; });
+    const hpPct = `${Math.max(0, Math.min(100, (d.hp / d.maxHp) * 100)).toFixed(1)}%`;
+    this._set("hpPct", hpPct, (v) => { dom.hpFill.style.width = v; });
+    const shPct = `${Math.max(0, Math.min(100, (d.shield / d.maxHp) * 100)).toFixed(1)}%`;
+    this._set("shPct", shPct, (v) => { dom.shFill.style.width = v; });
 
-    const rageFill = this.el.querySelector("#hud-rage-fill");
-    rageFill.style.width = d.superLeft > 0 ? `${(d.superLeft / 8) * 100}%` : `${d.rage}%`;
-    rageFill.classList.toggle("super", d.superLeft > 0);
+    const isSuper = d.superLeft > 0;
+    const ragePct = isSuper ? `${((d.superLeft / 8) * 100).toFixed(1)}%` : `${d.rage}%`;
+    this._set("ragePct", ragePct, (v) => { dom.rageFill.style.width = v; });
+    this._set("isSuper", isSuper, (v) => { dom.rageFill.classList.toggle("super", v); });
 
-    this.el.querySelector("#hud-lv").textContent = `Lv.${d.level}`;
-    this.el.querySelector("#hud-xp-fill").style.width = `${Math.min(100, (d.xp / d.xpNext) * 100)}%`;
-    this.el.querySelector("#hud-time").textContent = fmtTime(d.time);
-    this.el.querySelector("#hud-kills").textContent = d.kills;
-    this.el.querySelector("#btn-hud-mute").textContent = d.muted ? "静" : "音";
+    this._set("lv", `Lv.${d.level}`, (v) => { dom.lv.textContent = v; });
+    this._set("xpPct", `${Math.min(100, (d.xp / d.xpNext) * 100).toFixed(1)}%`, (v) => { dom.xpFill.style.width = v; });
+    this._set("time", fmtTime(d.time), (v) => { dom.time.textContent = v; });
+    this._set("kills", String(d.kills), (v) => { dom.kills.textContent = v; });
+    this._set("fps", `${d.fps ?? 60}fps`, (v) => { dom.fps.textContent = v; });
+    this._set("muted", d.muted ? "静" : "音", (v) => { dom.muteBtn.textContent = v; });
 
-    const comboEl = this.el.querySelector("#hud-combo");
-    if (d.combo >= 3) {
-      comboEl.textContent = `${d.combo} 连斩`;
-      comboEl.classList.remove("hidden");
-    } else comboEl.classList.add("hidden");
+    // EX Charges pips
+    const ex = d.exCharges ?? 3;
+    this._set("ex", ex, (v) => {
+      for (let i = 0; i < dom.exPips.length; i++) {
+        dom.exPips[i].classList.toggle("on", i < v);
+      }
+    });
 
-    const supEl = this.el.querySelector("#hud-super");
-    if (d.superLeft > 0) {
-      supEl.textContent = `无双觉醒 ${d.superLeft.toFixed(1)}s`;
-      supEl.classList.remove("hidden");
-    } else supEl.classList.add("hidden");
+    const comboShow = d.combo >= 3;
+    this._set("combo", comboShow ? `${d.combo} 连斩` : "", (v) => {
+      if (v) {
+        dom.combo.textContent = v;
+        dom.combo.classList.remove("hidden");
+      } else {
+        dom.combo.classList.add("hidden");
+      }
+    });
 
-    this.el.querySelector("#hud-synergies").innerHTML = (d.combos ?? []).map((n) => `<span class="syn-chip">${n}</span>`).join("");
+    this._set("sup", isSuper ? `无双觉醒 ${d.superLeft.toFixed(1)}s` : "", (v) => {
+      if (v) {
+        dom.sup.textContent = v;
+        dom.sup.classList.remove("hidden");
+      } else {
+        dom.sup.classList.add("hidden");
+      }
+    });
 
-    // Cooldowns
+    const synHtml = (d.combos ?? []).map((n) => `<span class="syn-chip">${n}</span>`).join("");
+    this._set("syn", synHtml, (v) => { dom.synergies.innerHTML = v; });
+
     for (let i = 0; i < 3; i++) {
-      const m = this.el.querySelector(`#cd-s${i + 1}`);
-      if (d.cds[i] > 0.05) {
-        m.textContent = d.cds[i].toFixed(1);
-        m.classList.remove("hidden");
-      } else m.classList.add("hidden");
+      const txt = d.cds[i] > 0.05 ? d.cds[i].toFixed(1) : "";
+      this._set(`cd${i}`, txt, (v) => {
+        if (v) {
+          dom.cdS[i].textContent = v;
+          dom.cdS[i].classList.remove("hidden");
+        } else {
+          dom.cdS[i].classList.add("hidden");
+        }
+      });
     }
-    const cdDodge = this.el.querySelector("#cd-dodge");
-    if (d.dodgeCd > 0.05) {
-      cdDodge.textContent = d.dodgeCd.toFixed(1);
-      cdDodge.classList.remove("hidden");
-    } else cdDodge.classList.add("hidden");
+    const dodgeTxt = d.dodgeCd > 0.05 ? d.dodgeCd.toFixed(1) : "";
+    this._set("cdDodge", dodgeTxt, (v) => {
+      if (v) {
+        dom.cdDodge.textContent = v;
+        dom.cdDodge.classList.remove("hidden");
+      } else {
+        dom.cdDodge.classList.add("hidden");
+      }
+    });
 
-    const ultBtn = this.el.querySelector("#orb-ult");
-    const ultLbl = this.el.querySelector("#ult-lbl");
     const ready = d.rage >= 100;
-    ultBtn.classList.toggle("ready", ready);
-    ultLbl.textContent = ready ? "无双" : `${d.rage}%`;
+    this._set("ultReady", ready, (v) => { dom.ultBtn.classList.toggle("ready", v); });
+    this._set("ultLbl", ready ? "无双" : `${d.rage}%`, (v) => { dom.ultLbl.textContent = v; });
 
-    // Boss bar
-    const bw = this.el.querySelector("#hud-boss-wrap");
     if (d.boss) {
-      bw.classList.remove("hidden");
-      const info = getBossPortraitInfo(d.boss.type);
-      const bi = this.el.querySelector("#hud-boss-img");
-      bi.src = info.src;
-      bi.className = `boss-mini-img chibi-frame ${info.cls}`;
-      this.el.querySelector("#hud-boss-name").textContent = `${d.boss.name}${d.boss.enraged ? "·狂暴" : ""}`;
-      this.el.querySelector("#hud-boss-hp").textContent = `${d.boss.hp}/${d.boss.maxHp}`;
-      this.el.querySelector("#hud-boss-fill").style.width = `${Math.max(0, (d.boss.hp / d.boss.maxHp) * 100)}%`;
+      this._set("bossVis", true, () => { dom.bossWrap.classList.remove("hidden"); });
+      this._set("bossType", d.boss.type, (type) => {
+        const info = getBossPortraitInfo(type);
+        dom.bossImg.src = info.src;
+        dom.bossImg.className = `boss-mini-img chibi-frame ${info.cls}`;
+      });
+      this._set("bossName", `${d.boss.name}${d.boss.enraged ? "·狂暴" : ""}`, (v) => { dom.bossName.textContent = v; });
+      this._set("bossHp", `${d.boss.hp}/${d.boss.maxHp}`, (v) => { dom.bossHp.textContent = v; });
+      this._set("bossPct", `${Math.max(0, (d.boss.hp / d.boss.maxHp) * 100).toFixed(1)}%`, (v) => { dom.bossFill.style.width = v; });
     } else {
-      bw.classList.add("hidden");
+      this._set("bossVis", false, () => { dom.bossWrap.classList.add("hidden"); });
     }
   }
 
@@ -264,7 +390,7 @@ export class HudManager {
     this.root.appendChild(this.toastEl);
     this.toastTimer = setTimeout(() => {
       if (this.toastEl) { this.toastEl.remove(); this.toastEl = null; }
-    }, 2600);
+    }, 2400);
   }
 
   clearOverlay() {
@@ -274,6 +400,7 @@ export class HudManager {
   showPause(isPaused) {
     this.clearOverlay();
     if (!isPaused) return;
+    const isJoy = this.engine.save.controlMode === "joystick";
     this.overlayEl = document.createElement("div");
     this.overlayEl.className = "modal-backdrop";
     this.overlayEl.innerHTML = `
@@ -281,6 +408,7 @@ export class HudManager {
         <div class="modal-title" style="margin-bottom:12px;">战局暂停</div>
         <div style="display:flex;flex-direction:column;gap:8px;">
           <button class="plaque-btn primary" id="p-resume">继续杀敌</button>
+          <button class="plaque-btn jade" id="p-ctrl">操作：${isJoy ? "浮动大摇杆" : "单指手势(夏侯惇)"}</button>
           <button class="plaque-btn" id="p-restart">重新开始</button>
           <button class="plaque-btn" id="p-city">返回主城</button>
         </div>
@@ -288,6 +416,12 @@ export class HudManager {
     `;
     this.root.appendChild(this.overlayEl);
     this.overlayEl.querySelector("#p-resume").addEventListener("click", () => this.engine.togglePause());
+    this.overlayEl.querySelector("#p-ctrl").addEventListener("click", () => {
+      this.engine.save.controlMode = this.engine.save.controlMode === "joystick" ? "gesture" : "joystick";
+      writeSave(this.engine.save);
+      this.applyControlMode();
+      this.showPause(true);
+    });
     this.overlayEl.querySelector("#p-restart").addEventListener("click", () => {
       this.clearOverlay();
       this.cb.onRestart?.();

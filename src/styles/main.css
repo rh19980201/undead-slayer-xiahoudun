@@ -858,17 +858,29 @@ body.in-battle #city-bg {
   user-select: text;
 }
 
-/* ---------- BATTLE HUD (Forced Landscape V4.0 Section 14) ---------- */
+/* ---------- BATTLE HUD (V4.2 Authentic Undead Slayer Gesture + Floating Joystick) ---------- */
+#ui-layer > .hud-root {
+  pointer-events: none;
+}
 .hud-root {
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
-.hud-root button, .hud-root .joy-zone { pointer-events: auto; }
+.hud-root button, .hud-root .joy-zone, .hud-root .gesture-pad { pointer-events: auto; }
+
+.gesture-pad {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  touch-action: none;
+  cursor: crosshair;
+}
 
 /* Top-left: Portrait + slanted blade HP + pause/mute */
 .hud-tl {
   position: absolute;
+  z-index: 6;
   top: clamp(6px, 1.6vh, 12px);
   left: clamp(8px, 1.8vw, 18px);
   display: flex;
@@ -950,9 +962,9 @@ body.in-battle #city-bg {
   margin-left: 2px;
 }
 .hud-util-btn {
-  width: 24px;
-  height: 24px;
-  background: rgba(20, 13, 12, 0.86);
+  width: 26px;
+  height: 26px;
+  background: rgba(20, 13, 12, 0.88);
   border: 1px solid var(--gold-dim);
   color: var(--gold-hi);
   font-size: 10px;
@@ -961,9 +973,11 @@ body.in-battle #city-bg {
   clip-path: polygon(4px 0, calc(100% - 4px) 0, 100% 4px, 100% calc(100% - 4px), calc(100% - 4px) 100%, 4px 100%, 0 calc(100% - 4px), 0 4px);
 }
 
-/* Top-center: XP filament + Level + Boss Banner */
+/* Top-center: XP filament + Level + Boss Banner (non-blocking so top arena taps work) */
 .hud-tc {
   position: absolute;
+  z-index: 5;
+  pointer-events: none;
   top: clamp(4px, 1.2vh, 10px);
   left: 53%;
   transform: translateX(-50%);
@@ -1035,9 +1049,11 @@ body.in-battle #city-bg {
   background: linear-gradient(90deg, #8c121f, #e8352a, #ff8d33);
 }
 
-/* Top-right: Timer + Kills + Brushed Combo */
+/* Top-right: Timer + Kills + FPS + Brushed Combo */
 .hud-tr {
   position: absolute;
+  z-index: 6;
+  pointer-events: none;
   top: clamp(6px, 1.6vh, 12px);
   right: clamp(8px, 1.8vw, 18px);
   display: flex;
@@ -1056,6 +1072,11 @@ body.in-battle #city-bg {
   font-variant-numeric: tabular-nums;
 }
 .hud-stat-row b { color: var(--gold-hi); }
+.fps-chip {
+  font-size: 9px;
+  color: #7ef7de;
+  opacity: 0.78;
+}
 .combo-badge {
   font-family: var(--font-brush);
   font-size: clamp(20px, 4.2vh, 32px);
@@ -1084,50 +1105,114 @@ body.in-battle #city-bg {
   padding: 1px 5px;
 }
 
-/* Bottom-left: Touch Virtual Joystick */
-.joy-zone {
+/* Bottom-left: EX Charge Diamonds & compact Gesture Hint */
+.hud-bl {
   position: absolute;
-  left: clamp(14px, 3vw, 32px);
-  bottom: clamp(14px, 4vh, 28px);
-  width: clamp(92px, 22vh, 128px);
-  height: clamp(92px, 22vh, 128px);
+  z-index: 4;
+  left: clamp(12px, 2.4vw, 24px);
+  bottom: clamp(10px, 2.8vh, 20px);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  pointer-events: none;
+}
+.ex-row {
   display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 8px;
+  padding: 3px 10px;
+  background: linear-gradient(90deg, rgba(16, 10, 11, 0.86), rgba(16, 10, 11, 0.2));
+  border-left: 2px solid var(--gold);
+}
+.ex-label {
+  font-size: 10px;
+  font-weight: 900;
+  color: var(--gold-hi);
+  letter-spacing: 1px;
+}
+.ex-pips {
+  display: flex;
+  gap: 7px;
+}
+.ex-pip {
+  width: 11px;
+  height: 11px;
+  transform: rotate(45deg);
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(232, 188, 92, 0.45);
+  transition: all 0.14s ease;
+}
+.ex-pip.on {
+  background: linear-gradient(135deg, #fff6c2, #ff9b42);
+  border-color: #fff6c2;
+  box-shadow: 0 0 8px rgba(255, 190, 68, 0.85);
+}
+.gesture-hint {
+  font-size: 10px;
+  color: rgba(240, 228, 202, 0.88);
+  text-shadow: 0 1px 4px #000;
+  letter-spacing: 0.5px;
+  animation: hintDim 9s ease forwards;
+}
+@keyframes hintDim {
+  0%, 70% { opacity: 0.92; }
+  100% { opacity: 0.42; }
+}
+
+/* Optional Mode: Full Left-Side Floating Big Joystick */
+.joy-zone {
+  position: absolute;
+  z-index: 4;
+  left: 0;
+  bottom: 0;
+  width: 45%;
+  height: 68%;
   touch-action: none;
 }
 .joy-base {
-  position: relative;
-  width: 100%;
-  height: 100%;
+  position: absolute;
+  left: 24px;
+  bottom: 20px;
+  width: 134px;
+  height: 134px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(232, 188, 92, 0.08) 35%, rgba(16, 10, 11, 0.48) 100%);
-  border: 1.5px solid rgba(232, 188, 92, 0.42);
+  background: radial-gradient(circle, rgba(232, 188, 92, 0.12) 35%, rgba(16, 10, 11, 0.55) 100%);
+  border: 2px solid rgba(232, 188, 92, 0.52);
+  opacity: 0.45;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.joy-base.active {
+  opacity: 0.92;
+  border-color: var(--gold-hi);
 }
 .joy-knob {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 42%;
-  height: 42%;
-  margin: -21% 0 0 -21%;
+  width: 56px;
+  height: 56px;
+  margin: -28px 0 0 -28px;
   border-radius: 50%;
   background: radial-gradient(circle at 35% 35%, #f5cc73, #8f5c20);
-  border: 1.5px solid #fff0b8;
-  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.7);
+  border: 2px solid #fff0b8;
+  box-shadow: 0 3px 14px rgba(0, 0, 0, 0.78);
   pointer-events: none;
 }
 
-/* Bottom-right: Non-overlapping Radial Action Orbs */
+/* Bottom-right: Generous 5-Orb Thumb Cluster (auto basic attack removes redundant orb!) */
 .hud-br {
   position: absolute;
+  z-index: 6;
+  pointer-events: none;
   right: clamp(14px, 2.8vw, 30px);
-  bottom: clamp(12px, 3.2vh, 24px);
-  width: clamp(190px, 42vh, 250px);
-  height: clamp(145px, 34vh, 195px);
+  bottom: clamp(12px, 3vh, 24px);
+  width: clamp(190px, 44vh, 250px);
+  height: clamp(148px, 36vh, 198px);
 }
 .action-orb {
   position: absolute;
+  pointer-events: auto;
   border-radius: 50%;
   background: radial-gradient(circle at 35% 28%, #3a2621, #140c0b 78%);
   border: 2px solid var(--gold-dim);
@@ -1144,15 +1229,6 @@ body.in-battle #city-bg {
 }
 .action-orb:active { transform: scale(0.92); }
 .action-orb > svg { width: 46%; height: 46%; }
-.action-orb > span[id^="ic-"] {
-  width: 54%;
-  height: 54%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-}
-.action-orb > span[id^="ic-"] svg { width: 100%; height: 100%; display: block; }
 .orb-label {
   position: absolute;
   bottom: 3px;
@@ -1180,45 +1256,12 @@ body.in-battle #city-bg {
   pointer-events: none;
 }
 
-/* Ergonomic non-overlapping fan positions around main Attack orb */
-.orb-atk {
-  width: clamp(58px, 14vh, 76px);
-  height: clamp(58px, 14vh, 76px);
+/* Ergonomic non-overlapping 5-orb arc anchored around big Ult orb */
+.orb-ult {
+  width: clamp(60px, 14.8vh, 76px);
+  height: clamp(60px, 14.8vh, 76px);
   right: 0;
   bottom: 0;
-  border-color: var(--gold);
-  background: radial-gradient(circle at 35% 30%, #b82a20, #4d0d0a 80%);
-}
-.orb-s1 {
-  width: clamp(44px, 10.5vh, 56px);
-  height: clamp(44px, 10.5vh, 56px);
-  right: clamp(70px, 16.5vh, 92px);
-  bottom: 0;
-}
-.orb-s2 {
-  width: clamp(44px, 10.5vh, 56px);
-  height: clamp(44px, 10.5vh, 56px);
-  right: clamp(66px, 15.5vh, 88px);
-  bottom: clamp(54px, 12.8vh, 72px);
-}
-.orb-s3 {
-  width: clamp(44px, 10.5vh, 56px);
-  height: clamp(44px, 10.5vh, 56px);
-  right: clamp(12px, 3vh, 18px);
-  bottom: clamp(68px, 16vh, 90px);
-}
-.orb-dodge {
-  width: clamp(40px, 9.6vh, 52px);
-  height: clamp(40px, 9.6vh, 52px);
-  right: clamp(124px, 29vh, 162px);
-  bottom: 2px;
-  border-color: #62c5ff;
-}
-.orb-ult {
-  width: clamp(50px, 12vh, 66px);
-  height: clamp(50px, 12vh, 66px);
-  right: clamp(118px, 27.5vh, 154px);
-  bottom: clamp(54px, 12.8vh, 72px);
   border-color: #ff9d3b;
 }
 .orb-ult.ready {
@@ -1226,6 +1269,31 @@ body.in-battle #city-bg {
   border-color: #fff6c2;
   box-shadow: 0 0 22px rgba(255, 220, 107, 0.9), 0 0 36px rgba(242, 86, 29, 0.65);
   animation: ultPulse 0.9s infinite alternate;
+}
+.orb-s1 {
+  width: clamp(46px, 11.4vh, 58px);
+  height: clamp(46px, 11.4vh, 58px);
+  right: clamp(72px, 17.5vh, 92px);
+  bottom: 0;
+}
+.orb-s2 {
+  width: clamp(46px, 11.4vh, 58px);
+  height: clamp(46px, 11.4vh, 58px);
+  right: clamp(64px, 15.6vh, 84px);
+  bottom: clamp(58px, 14vh, 76px);
+}
+.orb-s3 {
+  width: clamp(46px, 11.4vh, 58px);
+  height: clamp(46px, 11.4vh, 58px);
+  right: clamp(6px, 1.8vh, 12px);
+  bottom: clamp(72px, 17.4vh, 92px);
+}
+.orb-dodge {
+  width: clamp(44px, 10.6vh, 54px);
+  height: clamp(44px, 10.6vh, 54px);
+  right: clamp(128px, 31vh, 162px);
+  bottom: 2px;
+  border-color: #62c5ff;
 }
 @keyframes ultPulse {
   from { transform: scale(1); }

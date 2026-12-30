@@ -174,9 +174,47 @@ function bakeWhiteFlash(img) {
   return c;
 }
 
+function bakeTinted(img, color, alpha = 0.48) {
+  const c = makeCanvas(img.naturalWidth, img.naturalHeight);
+  if (!c) return img;
+  const ctx = c.getContext("2d");
+  ctx.drawImage(img, 0, 0);
+  ctx.globalCompositeOperation = "source-atop";
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.globalAlpha = 1;
+  return c;
+}
+
+const GLOW_CACHE = new Map();
+const GLOW_COLORS = {
+  gold: ["rgba(255,214,96,0.52)", "rgba(255,140,36,0.16)"],
+  crimson: ["rgba(255,58,72,0.55)", "rgba(180,22,28,0.18)"],
+  jade: ["rgba(72,238,188,0.48)", "rgba(32,168,128,0.15)"],
+  void: ["rgba(14,4,18,0.86)", "rgba(156,22,68,0.34)"],
+  frost: ["rgba(116,208,255,0.48)", "rgba(48,136,216,0.15)"],
+};
+
+export function getGlowSprite(kind = "gold") {
+  if (GLOW_CACHE.has(kind)) return GLOW_CACHE.get(kind);
+  const c = makeCanvas(64, 64);
+  if (!c) return null;
+  const ctx = c.getContext("2d");
+  const [c0, c1] = GLOW_COLORS[kind] ?? GLOW_COLORS.gold;
+  const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 31);
+  g.addColorStop(0, c0);
+  g.addColorStop(0.52, c1);
+  g.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  GLOW_CACHE.set(kind, c);
+  return c;
+}
+
 function bakePaintedProp(kind) {
   const c = makeCanvas(76, 76);
-  if (!c) return { normal: null, flash: null, w: 76, h: 76, ready: false, flipNative: false };
+  if (!c) return { normal: null, flash: null, chill: null, spirit: null, w: 76, h: 76, ready: false, flipNative: false };
   const ctx = c.getContext("2d");
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
@@ -238,7 +276,7 @@ function bakePaintedProp(kind) {
   fctx.globalCompositeOperation = "source-in";
   fctx.fillStyle = "#fff4cf";
   fctx.fillRect(0, 0, 76, 76);
-  return { normal: c, flash, w: 76, h: 76, ready: true, flipNative: false };
+  return { normal: c, flash, chill: c, spirit: c, w: 76, h: 76, ready: true, flipNative: false };
 }
 
 export function getChibiSprite(key) {
@@ -254,6 +292,8 @@ export function getChibiSprite(key) {
   const entry = {
     normal: null,
     flash: null,
+    chill: null,
+    spirit: null,
     w: 96,
     h: 96,
     ready: false,
@@ -270,6 +310,8 @@ export function getChibiSprite(key) {
       entry.w = img.naturalWidth;
       entry.h = img.naturalHeight;
       entry.flash = bakeWhiteFlash(img);
+      entry.chill = bakeTinted(img, "#5cd6ff", 0.48);
+      entry.spirit = bakeTinted(img, "#38e0b0", 0.52);
       entry.ready = true;
     };
     img.src = def.src;

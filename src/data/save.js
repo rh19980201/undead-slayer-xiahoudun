@@ -66,7 +66,8 @@ function createDefaultSave() {
     selectedMode: "normal",
     unlockAllHeroes: false,
     unlockAllMaps: false,
-    quality: "high", // high (110 enemies) | eco (70 enemies)
+    quality: "high", // high (75 enemies) | eco (48 enemies)
+    controlMode: "gesture", // gesture (夏侯惇单指手势) | joystick (左侧浮动大摇杆)
     muted: false,
     heroes: {
       xiahoudun: { unlocked: true, level: 1, bt: 0 },
@@ -94,6 +95,7 @@ export function loadSave() {
     return {
       ...def,
       ...p,
+      controlMode: p.controlMode || "gesture",
       currencies: { ...def.currencies, ...(p.currencies ?? {}) },
       heroes: { ...def.heroes, ...(p.heroes ?? {}) },
       equipped: { ...def.equipped, ...(p.equipped ?? {}) },
