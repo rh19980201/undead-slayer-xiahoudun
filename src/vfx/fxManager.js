@@ -178,12 +178,14 @@ export class FxManager {
     const margin = 140;
 
     let hasBackCandidate = false;
-    for (let i = 0; i < this.active.length; i++) {
-      if (this.active[i].isBack) { hasBackCandidate = true; break; }
-    }
-    if (!hasBackCandidate) {
-      for (let i = 0; i < this.ambient.length; i++) {
-        if (this.ambient[i].isBack) { hasBackCandidate = true; break; }
+    if (this.active.length < 4) {
+      for (let i = 0; i < this.active.length; i++) {
+        if (this.active[i].isBack) { hasBackCandidate = true; break; }
+      }
+      if (!hasBackCandidate) {
+        for (let i = 0; i < this.ambient.length; i++) {
+          if (this.ambient[i].isBack) { hasBackCandidate = true; break; }
+        }
       }
     }
 

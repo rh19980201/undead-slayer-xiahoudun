@@ -9,7 +9,7 @@ on:
       tag:
         description: "Release tag to create/update"
         required: false
-        default: "v4.2.0"
+        default: "v4.3.0"
         type: string
 
 permissions:
@@ -54,7 +54,7 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            TAG="${INPUT_TAG:-v4.2.0}"
+            TAG="${INPUT_TAG:-v4.3.0}"
           else
             TAG="${GITHUB_REF_NAME}"
           fi
@@ -63,17 +63,18 @@ jobs:
             gh release upload "$TAG" "$APK" --clobber
           else
             gh release create "$TAG" "$APK" \
-              --title "《幽冥三国》${TAG} 夏侯惇单指手势60帧版" \
+              --title "《幽冥三国》${TAG} 夏侯惇大轮盘双将60帧版" \
               --notes "$(cat <<'EOF'
-          ## 《幽冥三国》V4.2 — 原版《亡灵杀手：夏侯惇》单指手势 & 60 帧性能重构
+          ## 《幽冥三国》V4.3 — 146px 方向大轮盘 × 双将切阵 × 擒拿处决 & 爆发60帧
 
           - **在线试玩（GitHub Pages / 横屏 PWA）**：https://rh19980201.github.io/undead-slayer-xiahoudun/
           - **Android 安装包**：下载下方 `youming-sanguo-v4.apk`（签名 v2/v3，**零联网权限 / 100% 离线单机**，`sensorLandscape` 强制横屏）
 
-          ### V4.2 核心升级
-          1. **原汁原味《亡灵杀手：夏侯惇》单指手势操控**：取消固定小摇杆，支持**点地移动 / 点敌锁敌、按住引导走位、双击极速突进（极限闪避子弹时间）、划屏释放 EX 破军剑气（3 格 EX 气力自动回复）、长按原地蓄力裂地重劈**与 4 段自动连斩，同时保留**全左侧浮动大摇杆**切换开关（主城设置与暂停菜单均可实时切换）。
-          2. **60 帧移动端极致性能优化**：彻底移除掉帧元凶 `ctx.filter`（改为预烘焙冰蓝/幽玉着色画布），消除 8 个常驻 CPU 火盆与每帧 `createRadialGradient`、`strokeText` 与飞弹粒子轰炸；`FxManager` 降采样并智能跳过空帧 `putImageData`，搭配 GPU 轻量粒子池与 DOM 差异缓存，流畅度大幅飙升。
-          3. **精简 5 键大招弧形布局**：移除冗余普攻球，增大技能 1/2/3、闪避与无双大招触控热区，左下角展示 3 枚 EX 气力菱晶与简洁操作提示。
+          ### V4.3 核心升级
+          1. **默认 146px 青铜鎏金方向大轮盘（左侧半屏随触即走）**：内置旋转方向弧光与四向罗盘刻度，配合武将脚下黄金指引环（`guide_circle` + `arrowpos` 方向箭头），精准走位零冲突；仍可在主城设置/暂停菜单随时切换至「单指点地手势」。
+          2. **原版双武将即时切阵系统**：主城「武将培养」可自由编队主将+副将；战局左上独立副将切阵卡（`Tab`/`C` 或点击头像）带独立血条与技能冷却，入场震波+无敌帧，后台副将按每秒 3.5% 自动回血，主将倒地时自动触发紧急替补救场。
+          3. **独立右下「EX·蓄力」大球与擒拿处决**：轻按释放 EX 破军剑气，面对残血（<34%）或定身敌兵触发「擒拿处决」并回复 12% 气血；长按蓄力（支持左手轮盘同步转向）释放升龙裂地重劈；无双大招新增三道赤兔铁骑冲击波。
+          4. **波次进度印记与爆发帧 60 FPS 优化**：顶部经验栏旁新增波次印记，`FxManager` 在高并发特效（≥4）自动合并缓冲上传通道，确保大招爆发期依旧稳定流畅。
           EOF
           )"
           fi

@@ -206,6 +206,8 @@ export class GameEngine {
 
     this.heroCd = [0, 0, 0];
     this.dodgeCd = 0;
+    this.swapCd = 0;
+    this.exHold = { down: false, held: 0 };
     this.attackTimer = 0;
     this.attackStep = 0;
     this.spawnTimer = 0.25;
@@ -217,8 +219,33 @@ export class GameEngine {
     this.bossDefeated = false;
     this.activeBoss = null;
 
-    this.heroDef = HERO_MAP[this.save.selectedHero] ?? HERO_MAP.xiahoudun;
-    const baseStats = getHeroFinalStats(this.save, this.heroDef.id);
+    // Dual-General Tag Team (Cha_Control.ChangeCharacter + g_hp inspiration)
+    const mainDef = HERO_MAP[this.save.selectedHero] ?? HERO_MAP.xiahoudun;
+    const unlockedIds = Object.keys(HERO_MAP).filter((id) => this.save.unlockAllHeroes || this.save.heroes[id]?.unlocked);
+    let subId = this.save.subHero;
+    if (!subId || subId === mainDef.id || !HERO_MAP[subId] || !unlockedIds.includes(subId)) {
+      subId = unlockedIds.find((id) => id !== mainDef.id) ?? (mainDef.id === "xiahoudun" ? "zhaoyun" : "xiahoudun");
+    }
+    const subDef = HERO_MAP[subId] ?? HERO_MAP.zhaoyun;
+
+    const makeSlot = (def) => {
+      const baseStats = getHeroFinalStats(this.save, def.id);
+      const stats = this.computeBattleStats(baseStats);
+      return {
+        heroDef: def,
+        baseStats,
+        stats,
+        hp: stats.maxHp,
+        maxHp: stats.maxHp,
+        shield: 0,
+        cds: [0, 0, 0],
+      };
+    };
+
+    this.party = [makeSlot(mainDef), makeSlot(subDef)];
+    this.activeSlot = 0;
+    this.heroDef = mainDef;
+    const lead = this.party[0];
 
     this.player = {
       x: ARENA_W / 2,
@@ -228,8 +255,8 @@ export class GameEngine {
       facing: 1,
       aimAngle: 0,
       radius: 11,
-      hp: baseStats.maxHp,
-      maxHp: baseStats.maxHp,
+      hp: lead.hp,
+      maxHp: lead.maxHp,
       shield: 0,
       invulnTimer: 0,
       hitFlash: 0,
@@ -239,8 +266,8 @@ export class GameEngine {
       dashVx: 0,
       dashVy: 0,
       dashTimer: 0,
-      baseStats,
-      stats: this.computeBattleStats(baseStats),
+      baseStats: lead.baseStats,
+      stats: lead.stats,
     };
   }
 
@@ -293,13 +320,29 @@ export class GameEngine {
 
   refreshBattleStats() {
     if (!this.player) return;
-    const oldMax = this.player.maxHp;
-    this.player.stats = this.computeBattleStats(this.player.baseStats);
-    this.player.maxHp = this.player.stats.maxHp;
-    if (this.player.maxHp > oldMax) {
-      this.player.hp += this.player.maxHp - oldMax;
+    if (this.party?.length) {
+      const cur = this.party[this.activeSlot];
+      cur.hp = this.player.hp;
+      cur.shield = this.player.shield;
+      for (const slot of this.party) {
+        const oldMax = slot.maxHp;
+        slot.stats = this.computeBattleStats(slot.baseStats);
+        slot.maxHp = slot.stats.maxHp;
+        if (slot.maxHp > oldMax && slot.hp > 0) {
+          slot.hp += slot.maxHp - oldMax;
+        }
+        slot.hp = Math.min(slot.hp, slot.maxHp);
+      }
+      this.player.stats = cur.stats;
+      this.player.maxHp = cur.maxHp;
+      this.player.hp = cur.hp;
+    } else {
+      const oldMax = this.player.maxHp;
+      this.player.stats = this.computeBattleStats(this.player.baseStats);
+      this.player.maxHp = this.player.stats.maxHp;
+      if (this.player.maxHp > oldMax) this.player.hp += this.player.maxHp - oldMax;
+      this.player.hp = Math.min(this.player.hp, this.player.maxHp);
     }
-    this.player.hp = Math.min(this.player.hp, this.player.maxHp);
     this.activeCombos = getActiveCombos(this.ownedActive, this.ownedPassive);
   }
 
@@ -323,7 +366,7 @@ export class GameEngine {
     this._onResize = () => this.resize();
     this._onKeyDown = (e) => {
       const code = e.code;
-      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(code)) {
+      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "Tab"].includes(code)) {
         e.preventDefault();
       }
       this.keys.add(code);
@@ -340,7 +383,8 @@ export class GameEngine {
       else if (code === "Digit2" || code === "KeyK") this.triggerSkill(1);
       else if (code === "Digit3" || code === "KeyL") this.triggerSkill(2);
       else if (code === "Digit4" || code === "KeyQ" || code === "KeyR" || code === "KeyU") this.triggerUlt();
-      else if (code === "KeyE") this.triggerExSwipe(this.player.aimAngle);
+      else if (code === "KeyE") this.triggerExOrGrab();
+      else if (code === "Tab" || code === "KeyC") this.swapHero();
       else if (code === "Space" || code === "ShiftLeft" || code === "ShiftRight") this.triggerDodge();
       else if (code === "KeyF" && !e.repeat) {
         this.holdKeyF.down = true;
@@ -386,12 +430,12 @@ export class GameEngine {
     this.viewW = newW;
     this.viewH = VIEW_H;
     const eco = this.save.quality === "eco";
-    const resScale = eco ? 1.25 : 1.5;
+    const resScale = eco ? 1.2 : 1.45;
     this.canvas.width = Math.round(this.viewW * resScale);
     this.canvas.height = Math.round(this.viewH * resScale);
     this.ctx.setTransform(resScale, 0, 0, resScale, 0, 0);
-    this.fx.resize(this.viewW, this.viewH, eco ? 0.5 : 0.6);
-    this.fx.maxActive = eco ? 7 : 12;
+    this.fx.resize(this.viewW, this.viewH, eco ? 0.42 : 0.5);
+    this.fx.maxActive = eco ? 6 : 10;
   }
 
   start() {
@@ -486,6 +530,8 @@ export class GameEngine {
     this.charge.fullChimed = false;
     this.holdKeyF.down = false;
     this.holdKeyF.held = 0;
+    this.exHold.down = false;
+    this.exHold.held = 0;
   }
 
   togglePause() {
@@ -665,17 +711,155 @@ export class GameEngine {
     this.emitHud();
   }
 
+  swapHero(emergency = false) {
+    if (this.state !== "playing" || !this.party || this.party.length < 2) return false;
+    if (!emergency && this.swapCd > 0) return false;
+    const nextIdx = 1 - this.activeSlot;
+    const next = this.party[nextIdx];
+    if (!next || next.hp <= 0) return false;
+
+    const cur = this.party[this.activeSlot];
+    cur.hp = Math.max(0, this.player.hp);
+    cur.shield = this.player.shield;
+    cur.cds = [...this.heroCd];
+
+    this.activeSlot = nextIdx;
+    this.heroDef = next.heroDef;
+    this.heroCd = [...next.cds];
+    this.player.baseStats = next.baseStats;
+    this.player.stats = next.stats;
+    this.player.maxHp = next.maxHp;
+    this.player.hp = next.hp;
+    this.player.shield = next.shield;
+    this.player.invulnTimer = Math.max(this.player.invulnTimer, 0.7);
+    this.player.pose = "slash";
+    this.player.poseTimer = 0.28;
+    this.swapCd = emergency ? 4.5 : 3.2;
+    this.clearGestureState();
+
+    // Entrance shockwave & golden pillar (Cha_Control.ChangeCharacter inspiration)
+    this.sfx.play("levelUp");
+    this.addShake(4.8, 0.22);
+    this.punchZoom(1.045, 0.2);
+    this.fx.spawn("holy/holy-pillar", { x: this.player.x, y: this.player.y, palette: PALETTES.ABYSS_GOLD });
+    this.spawnSlashArc(this.player.x, this.player.y - 14, this.player.aimAngle, 68, "#ffdc6b", 0.3, true);
+    this.spawnParticles(this.player.x, this.player.y - 10, 14, "#ffdc6b", 150, 0.38, 2.8);
+    this.applyAoeDamage(this.player.x, this.player.y, 96, this.player.stats.atk * 2.2, {
+      knock: 92,
+      breakShield: true,
+      skillName: `${next.heroDef.name}·换将登场`,
+    });
+    this.spawnText(this.player.x, this.player.y - 44, emergency ? `${next.heroDef.name}救驾!` : `${next.heroDef.name}出阵!`, "#ffdc6b", 1.2);
+    this.emitHud();
+    return true;
+  }
+
+  triggerExOrGrab() {
+    if (this.state !== "playing") return;
+    const p = this.player;
+    // Check for low-HP or rooted elite/foe within grab range (Cha_Control.Grab + grabheal_factor inspiration)
+    let grabTarget = null;
+    let bestD2 = 72 * 72;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (e.dead || e.isBarrel || e.isChest || e.isBoss) continue;
+      const eligible = e.hp <= e.maxHp * 0.34 || e.rootTimer > 0;
+      if (!eligible) continue;
+      const d2 = distSq(p.x, p.y, e.x, e.y);
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        grabTarget = e;
+      }
+    }
+    if (grabTarget) {
+      const ang = Math.atan2(grabTarget.y - p.y, grabTarget.x - p.x);
+      p.aimAngle = ang;
+      p.facing = Math.cos(ang) >= 0 ? 1 : -1;
+      p.pose = "slash";
+      p.poseTimer = 0.28;
+      p.invulnTimer = Math.max(p.invulnTimer, 0.45);
+      p.x = clamp(grabTarget.x - Math.cos(ang) * 18, WALL_PAD, ARENA_W - WALL_PAD);
+      p.y = clamp(grabTarget.y - Math.sin(ang) * 14, WALL_PAD, ARENA_H - WALL_PAD);
+      this.sfx.play("heavyCleave");
+      this.hitStopTimer = 0.04;
+      this.addShake(5.0, 0.2);
+      this.fx.spawn("impacts/ground-slam", { x: grabTarget.x, y: grabTarget.y, palette: PALETTES.CRIMSON_BLADE });
+      this.spawnSlashArc(grabTarget.x, grabTarget.y - 12, ang, 64, "#ff5468", 0.3, true);
+      this.damageEnemy(grabTarget, Math.max(grabTarget.hp + 10, p.stats.atk * 4.5), {
+        breakShield: true,
+        knock: 85,
+        skillName: "擒拿处决",
+      });
+      this.applyAoeDamage(grabTarget.x, grabTarget.y, 72, p.stats.atk * 1.6, { knock: 72, skillName: "擒拿处决" });
+      const heal = Math.round(p.maxHp * 0.12);
+      p.hp = Math.min(p.maxHp, p.hp + heal);
+      this.spawnText(p.x, p.y - 46, `擒拿处决 +${heal}`, "#3cd9ab", 1.18);
+      this.addRage(10);
+      this.emitHud();
+      return;
+    }
+    this.triggerExSwipe(p.aimAngle);
+  }
+
+  startExCharge() {
+    if (this.state !== "playing") return;
+    this.sfx.unlock();
+    this.exHold.down = true;
+    this.exHold.held = 0;
+  }
+
+  releaseExCharge() {
+    if (!this.exHold.down) return;
+    const held = this.exHold.held;
+    this.exHold.down = false;
+    this.exHold.held = 0;
+    if (this.state !== "playing") {
+      this.charge.active = false;
+      this.charge.pct = 0;
+      return;
+    }
+    if (held >= 0.24 && this.charge.active) {
+      this.releaseChargeCleave(this.charge.pct, this.charge.angle);
+      this.charge.active = false;
+      this.charge.pct = 0;
+      this.charge.fullChimed = false;
+    } else {
+      this.charge.active = false;
+      this.charge.pct = 0;
+      this.triggerExOrGrab();
+    }
+  }
+
   triggerUlt() {
     if (this.state !== "playing" || this.rage < 100) return;
     this.sfx.unlock();
     this.rage = 0;
-    this.player.pose = "slash";
-    this.player.poseTimer = 0.45;
-    this.player.invulnTimer = Math.max(this.player.invulnTimer, 0.9);
-    this.spawnSlashArc(this.player.x, this.player.y - 16, this.player.aimAngle, 92, "#ffdc6b", 0.42, true);
-    this.spawnSlashArc(this.player.x, this.player.y - 16, this.player.aimAngle + Math.PI, 88, "#ff4838", 0.42, true);
-    this.cb.onToast?.("无双觉醒!", `${this.heroDef.ultimate.name} · 全属性暴涨 8 秒`);
-    this.heroDef.ultimate.cast(this, this.player);
+    const p = this.player;
+    p.pose = "slash";
+    p.poseTimer = 0.45;
+    p.invulnTimer = Math.max(p.invulnTimer, 0.95);
+    this.spawnSlashArc(p.x, p.y - 16, p.aimAngle, 92, "#ffdc6b", 0.42, true);
+    this.spawnSlashArc(p.x, p.y - 16, p.aimAngle + Math.PI, 88, "#ff4838", 0.42, true);
+    // CallHorse cavalry shockwave sweep across battlefield
+    for (let i = -1; i <= 1; i++) {
+      this.spawnPlayerProj({
+        x: p.x - Math.cos(p.aimAngle) * 32,
+        y: p.y + i * 26,
+        angle: p.aimAngle + i * 0.12,
+        speed: 340,
+        radius: 26,
+        dmg: p.stats.atk * 2.4,
+        pierce: 18,
+        life: 0.9,
+        fxId: "projectiles/energy-disc",
+        color: "#ff9b42",
+        breakShield: true,
+        burn: true,
+        skillName: "赤兔铁骑",
+      });
+    }
+    this.cb.onToast?.("无双觉醒!", `${this.heroDef.ultimate.name} · 赤兔铁骑冲锋`);
+    this.heroDef.ultimate.cast(this, p);
     this.emitHud();
   }
 
@@ -1035,7 +1219,22 @@ export class GameEngine {
       if (this.heroCd[i] > 0) this.heroCd[i] = Math.max(0, this.heroCd[i] - rawDt);
     }
     if (this.dodgeCd > 0) this.dodgeCd = Math.max(0, this.dodgeCd - rawDt);
+    if (this.swapCd > 0) this.swapCd = Math.max(0, this.swapCd - rawDt);
     if (this.critFxCd > 0) this.critFxCd = Math.max(0, this.critFxCd - rawDt);
+
+    // Background sub-hero ticks cooldowns and heals 3.5% HP/sec while tagged out!
+    if (this.party && this.party.length >= 2) {
+      const sub = this.party[1 - this.activeSlot];
+      if (sub) {
+        for (let i = 0; i < 3; i++) {
+          if (sub.cds[i] > 0) sub.cds[i] = Math.max(0, sub.cds[i] - rawDt);
+        }
+        if (sub.hp > 0 && sub.hp < sub.maxHp) {
+          sub.hp = Math.min(sub.maxHp, sub.hp + sub.maxHp * 0.035 * dt);
+        }
+      }
+    }
+
     if (this.exCharges < this.exMax) {
       this.exRegenTimer += rawDt;
       const need = this.superTimer > 0 ? 0.75 : 1.15;
@@ -1080,6 +1279,23 @@ export class GameEngine {
       return;
     }
 
+    // Dedicated EX/Charge orb button hold-to-charge (Zero conflict with wheel movement!)
+    if (this.exHold.down) {
+      this.exHold.held += rawDt;
+      if (!this.charge.active && this.exHold.held >= 0.24) {
+        const hasWheelDir = Math.hypot(this.joyX, this.joyY) > 0.15;
+        const tgt = !hasWheelDir ? this.findNearestEnemy(p.x, p.y, 180) : null;
+        this.charge = {
+          active: true,
+          pct: 0,
+          maxTime: 0.65,
+          angle: hasWheelDir ? Math.atan2(this.joyY, this.joyX) : tgt ? Math.atan2(tgt.y - p.y, tgt.x - p.x) : p.aimAngle,
+          fullChimed: false,
+        };
+        this.moveTarget = null;
+      }
+    }
+
     // Keyboard F hold-to-charge
     if (this.holdKeyF.down) {
       this.holdKeyF.held += rawDt;
@@ -1096,7 +1312,7 @@ export class GameEngine {
       }
     }
 
-    // Touch Long-Press hold-to-charge transition
+    // Touch Long-Press hold-to-charge transition (gesture mode)
     if (this.activeGesture && this.activeGesture.kind === "pending") {
       const held = performance.now() - this.activeGesture.startTime;
       if (held >= 260 && this.activeGesture.moved < 26) {
@@ -1114,9 +1330,14 @@ export class GameEngine {
       }
     }
 
-    // Hold charge stance until release
+    // Hold charge stance until release (wheel can still adjust aim angle while charging!)
     if (this.charge.active) {
       this.charge.pct = Math.min(1, this.charge.pct + rawDt / this.charge.maxTime);
+      if (Math.hypot(this.joyX, this.joyY) > 0.18) {
+        this.charge.angle = Math.atan2(this.joyY, this.joyX);
+        p.aimAngle = this.charge.angle;
+        p.facing = Math.cos(this.charge.angle) >= 0 ? 1 : -1;
+      }
       p.pose = "charge";
       p.vx = 0;
       p.vy = 0;
@@ -1872,6 +2093,7 @@ export class GameEngine {
     }
 
     if (p.hp <= 0) {
+      if (this.swapHero(true)) return;
       this.finishRun(false);
     }
   }
@@ -2298,6 +2520,13 @@ export class GameEngine {
 
   emitHud() {
     const p = this.player;
+    const sub = this.party && this.party.length >= 2 ? this.party[1 - this.activeSlot] : null;
+    const waveNum = Math.floor(this.time / 45) + 1;
+    const stagePct = this.mode.instantBoss
+      ? 100
+      : this.mode.endless
+      ? Math.min(100, Math.round(((this.time % 60) / 60) * 100))
+      : Math.min(100, Math.round((this.time / Math.max(1, this.mode.bossAtSec || this.mode.targetSec)) * 100));
     this.cb.onHud?.({
       hp: Math.ceil(p.hp),
       maxHp: p.maxHp,
@@ -2314,7 +2543,16 @@ export class GameEngine {
       exMax: this.exMax,
       chargePct: this.charge.active ? this.charge.pct : 0,
       fps: Math.round(this.fps),
-      controlMode: this.save.controlMode || "gesture",
+      controlMode: this.save.controlMode || "wheel",
+      waveNum,
+      stagePct,
+      partner: sub ? {
+        id: sub.heroDef.id,
+        name: sub.heroDef.name,
+        hp: Math.ceil(sub.hp),
+        maxHp: sub.maxHp,
+        swapCd: this.swapCd,
+      } : null,
       hero: this.heroDef,
       cds: [...this.heroCd],
       dodgeCd: this.dodgeCd,
@@ -2686,6 +2924,29 @@ export class GameEngine {
     // Ground contact shadow
     ctx.fillStyle = "rgba(0,0,0,0.48)";
     ctx.beginPath(); ctx.ellipse(x, y, 16, 6.5, 0, 0, Math.PI * 2); ctx.fill();
+
+    // Iconic under-foot directional guide_circle + arrowpos (Cha_Control inspiration)
+    const steering = Math.hypot(p.vx, p.vy) > 8 || this.charge.active;
+    const guideAng = this.charge.active ? this.charge.angle : p.aimAngle;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1, 0.62);
+    ctx.strokeStyle = steering ? "rgba(255,220,107,0.82)" : "rgba(232,188,92,0.34)";
+    ctx.lineWidth = steering ? 2.1 : 1.3;
+    ctx.beginPath();
+    ctx.arc(0, 0, 21, 0, Math.PI * 2);
+    ctx.stroke();
+    // Bright directional chevron arrow pointing along movement/aim vector
+    ctx.rotate(guideAng);
+    ctx.fillStyle = this.charge.active ? "#fff4cf" : steering ? "#ffdc6b" : "rgba(255,220,107,0.6)";
+    ctx.beginPath();
+    ctx.moveTo(steering ? 33 : 29, 0);
+    ctx.lineTo(22, -5.5);
+    ctx.lineTo(24.5, 0);
+    ctx.lineTo(22, 5.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
 
     // Shield ring
     if (p.shield > 0) {

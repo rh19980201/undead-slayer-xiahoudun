@@ -319,12 +319,24 @@ export function getChibiSprite(key) {
   return entry;
 }
 
-/** Preload all hero, enemy, and boss sprites upfront so combat spawns instantaneously. */
+const ICON_PRELOAD_CACHE = new Map();
+
+/** Preload all hero, enemy, boss, weapon, and skill icons upfront so combat & modals render instantaneously. */
 export function preloadChibiSprites() {
   for (const key of Object.keys(SPRITE_SOURCES)) getChibiSprite(key);
   getChibiSprite("barrel");
   getChibiSprite("chest");
   getChibiSprite("ally_wolf");
+  if (typeof Image !== "undefined") {
+    const urls = new Set([...Object.values(SKILL_ICONS), ...Object.values(WEAPON_ICONS)]);
+    for (const url of urls) {
+      if (ICON_PRELOAD_CACHE.has(url)) continue;
+      const img = new Image();
+      img.decoding = "async";
+      img.src = url;
+      ICON_PRELOAD_CACHE.set(url, img);
+    }
+  }
 }
 
 /** Compatibility shim for callers reading atlas structures. */

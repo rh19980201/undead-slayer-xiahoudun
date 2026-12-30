@@ -104,6 +104,7 @@ export class CityManager {
   render() {
     if (!this.el) return;
     const hero = HERO_MAP[this.save.selectedHero] ?? HEROES[0];
+    const subHero = HERO_MAP[this.save.subHero] ?? HEROES.find((h) => h.id !== hero.id) ?? HEROES[1];
     const prog = this.save.heroes[hero.id] ?? { level: 1, bt: 0 };
     const stats = getHeroFinalStats(this.save, hero.id);
     const map = MAPS[this.save.selectedMap ?? 0] ?? MAPS[0];
@@ -114,9 +115,9 @@ export class CityManager {
     this.el.innerHTML = `
       <div class="city-top">
         <div class="brand-lockup">
-          <div class="vermilion-seal">V4.2</div>
+          <div class="vermilion-seal">V4.3</div>
           <div class="brand-title">幽冥三国</div>
-          <div class="brand-sub">V4.2 原版夏侯惇手势 · 60帧横屏割草</div>
+          <div class="brand-sub">V4.3 夏侯惇大轮盘 · 双将切阵60帧</div>
         </div>
         <div class="power-badge">
           <span>当前战力</span>
@@ -139,7 +140,7 @@ export class CityManager {
             <span class="hero-name">${hero.name}</span>
             <span style="font-size:11px;color:#e8bc5c;">Lv.${prog.level}</span>
           </div>
-          <div class="hero-role">${hero.title}</div>
+          <div class="hero-role">${hero.title} · 副将 ${subHero.name}</div>
           <div class="hero-mini-stats">
             <div><span>攻击</span><b>${stats.atk}</b></div>
             <div><span>气血</span><b>${stats.maxHp}</b></div>
@@ -162,7 +163,7 @@ export class CityManager {
           </button>
           <button class="menu-tile" data-modal="heroes">
             <span class="menu-tile-title">武将培养</span>
-            <span class="menu-tile-sub">升级 · 突破 · 四大名将</span>
+            <span class="menu-tile-sub">双将编队 · 升级突破</span>
           </button>
           <button class="menu-tile" data-modal="gear">
             <span class="menu-tile-title">神兵行囊</span>
@@ -179,7 +180,7 @@ export class CityManager {
           </button>
           <button class="menu-tile" data-modal="settings">
             <span class="menu-tile-title">存档设置</span>
-            <span class="menu-tile-sub">画质 · 离线备份恢复</span>
+            <span class="menu-tile-sub">轮盘手势 · 离线备份</span>
           </button>
         </section>
       </div>
@@ -205,6 +206,7 @@ export class CityManager {
       for (let step = 1; step <= HEROES.length; step++) {
         const next = HEROES[(idx + dir * step + HEROES.length) % HEROES.length];
         if (this.isHeroUnlocked(next.id)) {
+          if (this.save.subHero === next.id) this.save.subHero = hero.id;
           this.save.selectedHero = next.id;
           this.engine.setPreviewHero(next.id);
           writeSave(this.save);
@@ -406,24 +408,37 @@ export class CityManager {
     const rosterHtml = HEROES.map((h) => {
       const p = this.save.heroes[h.id] ?? { level: 1, bt: 0 };
       const u = this.isHeroUnlocked(h.id);
+      const roleTag = h.id === this.save.selectedHero
+        ? `<span class="hero-role-chip main">主将</span>`
+        : h.id === this.save.subHero
+          ? `<span class="hero-role-chip sub">副将</span>`
+          : "";
       return `
         <button class="hero-card ${h.id === sel.id ? "active" : ""}" data-hero="${h.id}">
           <img src="${getHeroPortraitUrl(h.id)}" alt="${h.name}" />
           <div>
-            <div style="font-weight:900;color:${u ? "var(--gold-hi)" : "#9c9082"}">${h.name} <span style="font-size:10px;color:#e8bc5c">${u ? `Lv.${p.level}` : "未解锁"}</span></div>
+            <div style="font-weight:900;color:${u ? "var(--gold-hi)" : "#9c9082"}">${h.name}${roleTag} <span style="font-size:10px;color:#e8bc5c">${u ? `Lv.${p.level}` : "未解锁"}</span></div>
             <div style="font-size:10px;color:var(--muted)">${h.kingdom} · ${u ? `${p.bt}阶突破` : "点击查看"}</div>
           </div>
         </button>
       `;
     }).join("");
 
+    const isMain = this.save.selectedHero === sel.id;
+    const isSub = this.save.subHero === sel.id;
     const actionHtml = !unlocked
-      ? `<button class="plaque-btn primary" id="hero-unlock">解锁武将（${sel.unlockCost.heroSoul} 将魂 / ${sel.unlockCost.jade} 宝玉）</button>`
+      ? `
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <button class="plaque-btn primary" id="hero-unlock">解锁武将（${sel.unlockCost.heroSoul} 将魂 / ${sel.unlockCost.jade} 宝玉）</button>
+          ${isSub ? `<span style="font-size:11px;color:var(--jade)">当前援护副将</span>` : ""}
+        </div>
+      `
       : `
-        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
           <button class="plaque-btn primary sm" id="hero-lvup" ${prog.level >= 60 ? "disabled" : ""}>升级 (${lvCost} 魂石)</button>
           <button class="plaque-btn jade sm" id="hero-bt" ${prog.bt >= 6 ? "disabled" : ""}>突破 (${btCost} 将魂)</button>
-          ${this.save.selectedHero !== sel.id ? `<button class="plaque-btn sm" id="hero-deploy">出战此将</button>` : `<span style="font-size:11px;color:var(--jade);align-self:center">当前出战中</span>`}
+          ${isMain ? `<span style="font-size:11px;color:var(--gold-hi)">当前主将</span>` : `<button class="plaque-btn sm" id="hero-deploy">设为主将</button>`}
+          ${isSub ? `<span style="font-size:11px;color:var(--jade)">当前副将</span>` : (!isMain ? `<button class="plaque-btn jade sm" id="hero-set-sub">设为副将</button>` : "")}
         </div>
       `;
 
@@ -494,22 +509,26 @@ export class CityManager {
     });
     body.querySelectorAll("[data-hero]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const id = btn.dataset.hero;
-        this.inspectedHeroId = id;
-        if (this.isHeroUnlocked(id)) {
-          this.save.selectedHero = id;
-          this.engine.setPreviewHero(id);
-          writeSave(this.save);
-        }
+        this.inspectedHeroId = btn.dataset.hero;
         this.renderHeroesModal();
-        this.render();
       });
     });
 
     body.querySelector("#hero-deploy")?.addEventListener("click", () => {
+      const prevMain = this.save.selectedHero;
+      if (this.save.subHero === sel.id) this.save.subHero = prevMain;
       this.save.selectedHero = sel.id;
       this.engine.setPreviewHero(sel.id);
       writeSave(this.save);
+      this.renderHeroesModal();
+      this.render();
+    });
+
+    body.querySelector("#hero-set-sub")?.addEventListener("click", () => {
+      if (sel.id === this.save.selectedHero) return;
+      this.save.subHero = sel.id;
+      writeSave(this.save);
+      this.toast("副将就位!", `${sel.name} 已编入双将切阵副将`);
       this.renderHeroesModal();
       this.render();
     });
@@ -887,7 +906,7 @@ export class CityManager {
 
   // ---------- 6. Settings & Offline Backup/Restore Modal ----------
   renderSettingsModal() {
-    const isJoy = this.save.controlMode === "joystick";
+    const isGesture = this.save.controlMode === "gesture";
     const body = this.buildPanel(
       "存档设置",
       "",
@@ -895,8 +914,8 @@ export class CityManager {
       <div class="split-2col">
         <div class="scroll-pane" style="display:flex;flex-direction:column;gap:8px;">
           <div class="node-card" style="flex-direction:row;align-items:center;">
-            <div><strong>操作模式</strong><small style="display:block">${isJoy ? "全左侧浮动大摇杆（大热区随手点按）" : "原版夏侯惇单指手势（点地/双击/划屏EX/长按蓄力）"}</small></div>
-            <button class="plaque-btn sm jade" id="set-ctrl">${isJoy ? "切单指手势" : "切浮动摇杆"}</button>
+            <div><strong>操作模式</strong><small style="display:block">${isGesture ? "单指点地手势（点地/双击/划屏EX/长按蓄力）" : "原版大轮盘走位（推荐·左侧随触大轮盘+脚下方向环）"}</small></div>
+            <button class="plaque-btn sm jade" id="set-ctrl">${isGesture ? "切原版大轮盘" : "切单指手势"}</button>
           </div>
           <div class="node-card" style="flex-direction:row;align-items:center;">
             <div><strong>战场音效</strong><small style="display:block">Web Audio 零依赖合成打击与五声配乐</small></div>
@@ -925,7 +944,7 @@ export class CityManager {
     );
 
     body.querySelector("#set-ctrl").addEventListener("click", () => {
-      this.save.controlMode = this.save.controlMode === "joystick" ? "gesture" : "joystick";
+      this.save.controlMode = this.save.controlMode === "gesture" ? "wheel" : "gesture";
       writeSave(this.save);
       this.renderSettingsModal();
     });

@@ -1,5 +1,5 @@
-// V4.2 Forced-Landscape Battle HUD — Authentic《亡灵杀手：夏侯惇》Single-Finger Gesture Pad
-// + Full-Left Floating Big Joystick fallback + 5-orb thumb-friendly cluster + zero DOM thrashing.
+// V4.3 Forced-Landscape Battle HUD — Authentic《亡灵杀手：夏侯惇》Big Directional Wheel
+// + Dual-General Tag Swap Card (g_hp) + Dedicated EX/Charge Orb + Optional Gesture Mode.
 import { getHeroPortraitUrl, getBossPortraitInfo, getSkillIconUrl, SKILL_ICONS } from "../render/sprites.js";
 import { RARITIES } from "../data/equipment.js";
 import { writeSave } from "../data/save.js";
@@ -31,7 +31,7 @@ export class HudManager {
     this.el = document.createElement("div");
     this.el.className = "hud-root";
     this.el.innerHTML = `
-      <div class="gesture-pad" id="gesture-pad" aria-label="手势操作区"></div>
+      <div class="gesture-pad hidden" id="gesture-pad" aria-label="手势操作区"></div>
 
       <div class="hud-tl">
         <div class="hud-portrait-frame chibi-frame"><img id="hud-hero-img" alt="武将" /></div>
@@ -52,10 +52,22 @@ export class HudManager {
         </div>
       </div>
 
+      <button class="hud-swap-btn" id="btn-swap-hero" aria-label="切换副将">
+        <div class="swap-avatar chibi-frame">
+          <img id="swap-hero-img" alt="副将" />
+          <span class="swap-cd-mask hidden" id="cd-swap"></span>
+        </div>
+        <div class="swap-info">
+          <div class="swap-name-row"><span id="swap-hero-name">赵云</span><small>换将</small></div>
+          <div class="swap-hp-track"><div class="swap-hp-fill" id="swap-hp-fill" style="width:100%"></div></div>
+        </div>
+      </button>
+
       <div class="hud-tc">
         <div class="xp-wrap">
           <span class="lv-seal" id="hud-lv">Lv.1</span>
           <div class="xp-track"><div class="xp-fill" id="hud-xp-fill" style="width:0%"></div></div>
+          <span class="wave-seal" id="hud-wave">1波</span>
         </div>
         <div class="boss-bar-wrap hidden" id="hud-boss-wrap">
           <img class="boss-mini-img chibi-frame" id="hud-boss-img" alt="BOSS" />
@@ -70,30 +82,39 @@ export class HudManager {
         <div class="hud-stat-row">
           <span id="hud-time">00:00</span>
           <span>斩 <b id="hud-kills">0</b></span>
-          <span class="fps-chip" id="hud-fps">60</span>
+          <span class="fps-chip" id="hud-fps">60fps</span>
         </div>
         <div class="combo-badge hidden" id="hud-combo">0 连斩</div>
         <div class="super-badge hidden" id="hud-super">无双觉醒 8.0s</div>
         <div class="combo-synergy-strip" id="hud-synergies"></div>
       </div>
 
-      <div class="hud-bl" id="hud-bl">
-        <div class="ex-row">
-          <span class="ex-label">EX气力</span>
+      <div class="hud-bl hidden" id="hud-bl">
+        <div class="gesture-hint">点地移动 · 双击突进 · 划屏EX · 长按蓄力</div>
+      </div>
+
+      <div class="joy-zone" id="joy-zone" aria-label="方向轮盘区">
+        <div class="joy-base" id="joy-base">
+          <div class="joy-dir-arc" id="joy-dir-arc"></div>
+          <div class="joy-ticks" aria-hidden="true"></div>
+          <div class="joy-knob" id="joy-knob"></div>
+        </div>
+      </div>
+
+      <div class="hud-br">
+        <div class="ex-mini-bar" id="ex-mini-bar">
+          <span class="ex-label">EX</span>
           <div class="ex-pips" id="ex-pips">
             <span class="ex-pip on"></span>
             <span class="ex-pip on"></span>
             <span class="ex-pip on"></span>
           </div>
         </div>
-        <div class="gesture-hint">点地移动 · 双击突进 · 划屏EX · 长按蓄力</div>
-      </div>
-
-      <div class="joy-zone hidden" id="joy-zone">
-        <div class="joy-base" id="joy-base"><div class="joy-knob" id="joy-knob"></div></div>
-      </div>
-
-      <div class="hud-br">
+        <button class="action-orb orb-ex" id="orb-ex" aria-label="EX剑气或蓄力重劈">
+          <img class="orb-icon-img" src="${SKILL_ICONS.atk}" alt="EX蓄力" />
+          <span class="orb-key">E</span>
+          <span class="orb-label">EX·蓄力</span>
+        </button>
         <button class="action-orb orb-s1" id="orb-s1" aria-label="技能一">
           <img class="orb-icon-img" id="ic-s1" alt="技1" />
           <span class="orb-key">1</span>
@@ -130,6 +151,7 @@ export class HudManager {
       exPips: [...this.el.querySelectorAll("#ex-pips .ex-pip")],
       joyZone: q("#joy-zone"),
       joyBase: q("#joy-base"),
+      joyDirArc: q("#joy-dir-arc"),
       joyKnob: q("#joy-knob"),
       heroImg: q("#hud-hero-img"),
       heroName: q("#hud-hero-name"),
@@ -138,7 +160,13 @@ export class HudManager {
       shFill: q("#hud-sh-fill"),
       rageFill: q("#hud-rage-fill"),
       muteBtn: q("#btn-hud-mute"),
+      swapBtn: q("#btn-swap-hero"),
+      swapImg: q("#swap-hero-img"),
+      swapName: q("#swap-hero-name"),
+      swapHpFill: q("#swap-hp-fill"),
+      cdSwap: q("#cd-swap"),
       lv: q("#hud-lv"),
+      wave: q("#hud-wave"),
       xpFill: q("#hud-xp-fill"),
       time: q("#hud-time"),
       kills: q("#hud-kills"),
@@ -146,6 +174,7 @@ export class HudManager {
       combo: q("#hud-combo"),
       sup: q("#hud-super"),
       synergies: q("#hud-synergies"),
+      orbEx: q("#orb-ex"),
       icS: [q("#ic-s1"), q("#ic-s2"), q("#ic-s3")],
       cdS: [q("#cd-s1"), q("#cd-s2"), q("#cd-s3")],
       cdDodge: q("#cd-dodge"),
@@ -167,6 +196,29 @@ export class HudManager {
       writeSave(this.engine.save);
       this.dom.muteBtn.textContent = this.engine.sfx.muted ? "静" : "音";
     });
+    this.dom.swapBtn.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.engine.swapHero();
+    });
+
+    // Dedicated EX / Hold-to-Charge Cleave button
+    this.dom.orbEx.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      try { this.dom.orbEx.setPointerCapture(e.pointerId); } catch {}
+      this.dom.orbEx.classList.add("holding");
+      this.engine.startExCharge();
+    });
+    const endEx = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.dom.orbEx.classList.remove("holding");
+      this.engine.releaseExCharge();
+    };
+    this.dom.orbEx.addEventListener("pointerup", endEx);
+    this.dom.orbEx.addEventListener("pointercancel", endEx);
+
     q("#orb-s1").addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); this.engine.triggerSkill(0); });
     q("#orb-s2").addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); this.engine.triggerSkill(1); });
     q("#orb-s3").addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); this.engine.triggerSkill(2); });
@@ -189,10 +241,11 @@ export class HudManager {
 
   applyControlMode() {
     if (!this.el) return;
-    const isJoy = this.engine.save.controlMode === "joystick";
-    this.dom.joyZone.classList.toggle("hidden", !isJoy);
-    this.dom.hudBl.classList.toggle("hidden", isJoy);
-    if (!isJoy) {
+    const isGesture = this.engine.save.controlMode === "gesture";
+    this.dom.joyZone.classList.toggle("hidden", isGesture);
+    this.dom.gesturePad.classList.toggle("hidden", !isGesture);
+    this.dom.hudBl.classList.toggle("hidden", !isGesture);
+    if (isGesture) {
       this.joyActiveId = null;
       this.engine.setJoystick(0, 0);
     } else {
@@ -203,7 +256,7 @@ export class HudManager {
   bindGesturePad() {
     const pad = this.dom.gesturePad;
     pad.addEventListener("pointerdown", (ev) => {
-      if (this.engine.save.controlMode === "joystick") return;
+      if (this.engine.save.controlMode !== "gesture") return;
       ev.preventDefault();
       try { pad.setPointerCapture(ev.pointerId); } catch {}
       this.engine.handleGestureDown(ev.pointerId, ev.clientX, ev.clientY);
@@ -221,8 +274,10 @@ export class HudManager {
   bindJoystick() {
     const zone = this.dom.joyZone;
     const base = this.dom.joyBase;
+    const dirArc = this.dom.joyDirArc;
     const knob = this.dom.joyKnob;
-    const maxR = 48;
+    const maxR = 54;
+    const baseHalf = 73; // 146px / 2
 
     const updateMove = (ev) => {
       let dx = ev.clientX - this.joyOrigin.x;
@@ -233,6 +288,13 @@ export class HudManager {
         dy = (dy / dist) * maxR;
       }
       knob.style.transform = `translate(${dx}px, ${dy}px)`;
+      if (dist > 6) {
+        const deg = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
+        dirArc.style.transform = `rotate(${deg.toFixed(1)}deg)`;
+        dirArc.style.opacity = "1";
+      } else {
+        dirArc.style.opacity = "0";
+      }
       this.engine.setJoystick(dx / maxR, dy / maxR);
     };
 
@@ -242,13 +304,28 @@ export class HudManager {
       this.joyActiveId = ev.pointerId;
       try { zone.setPointerCapture(ev.pointerId); } catch {}
       const rect = zone.getBoundingClientRect();
-      this.joyOrigin = { x: ev.clientX, y: ev.clientY };
-      base.style.left = `${ev.clientX - rect.left - 67}px`;
-      base.style.top = `${ev.clientY - rect.top - 67}px`;
-      base.style.bottom = "auto";
-      base.classList.add("active");
-      knob.style.transform = "translate(0px, 0px)";
-      this.engine.setJoystick(0, 0);
+      // If user pressed directly inside the idle big wheel, steer immediately from its center;
+      // otherwise snap the floating wheel smoothly under the thumb!
+      const bRect = base.getBoundingClientRect();
+      const bCx = bRect.left + bRect.width / 2;
+      const bCy = bRect.top + bRect.height / 2;
+      const dIdle = Math.hypot(ev.clientX - bCx, ev.clientY - bCy);
+      if (dIdle <= 78) {
+        this.joyOrigin = { x: bCx, y: bCy };
+        base.classList.add("active");
+        updateMove(ev);
+      } else {
+        const lx = Math.max(4, Math.min(rect.width - baseHalf * 2 - 4, ev.clientX - rect.left - baseHalf));
+        const ty = Math.max(4, Math.min(rect.height - baseHalf * 2 - 4, ev.clientY - rect.top - baseHalf));
+        base.style.left = `${lx}px`;
+        base.style.top = `${ty}px`;
+        base.style.bottom = "auto";
+        this.joyOrigin = { x: rect.left + lx + baseHalf, y: rect.top + ty + baseHalf };
+        base.classList.add("active");
+        knob.style.transform = "translate(0px, 0px)";
+        dirArc.style.opacity = "0";
+        this.engine.setJoystick(0, 0);
+      }
     });
     zone.addEventListener("pointermove", (ev) => {
       if (ev.pointerId !== this.joyActiveId) return;
@@ -262,6 +339,7 @@ export class HudManager {
       base.style.top = "";
       base.style.bottom = "";
       knob.style.transform = "translate(0px, 0px)";
+      dirArc.style.opacity = "0";
       this.engine.setJoystick(0, 0);
     };
     zone.addEventListener("pointerup", end);
@@ -292,6 +370,28 @@ export class HudManager {
       dom.icUlt.src = d.hero.ultimate?.iconUrl ?? getSkillIconUrl(d.hero.ultimate?.id);
     }
 
+    // Dual-general sub-hero card
+    if (d.partner) {
+      const pKey = `${d.partner.id}_${skinId}`;
+      this._set("swapKey", pKey, () => {
+        dom.swapImg.src = getHeroPortraitUrl(d.partner.id, skinId);
+        dom.swapName.textContent = d.partner.name;
+      });
+      const subPct = `${Math.max(0, Math.min(100, (d.partner.hp / Math.max(1, d.partner.maxHp)) * 100)).toFixed(1)}%`;
+      this._set("swapHp", subPct, (v) => { dom.swapHpFill.style.width = v; });
+      const ko = d.partner.hp <= 0;
+      this._set("swapKo", ko, (v) => { dom.swapBtn.classList.toggle("ko", v); });
+      const swCd = d.partner.swapCd > 0.05 ? d.partner.swapCd.toFixed(1) : "";
+      this._set("swapCd", swCd, (v) => {
+        if (v) {
+          dom.cdSwap.textContent = v;
+          dom.cdSwap.classList.remove("hidden");
+        } else {
+          dom.cdSwap.classList.add("hidden");
+        }
+      });
+    }
+
     const hpText = `${d.hp}/${d.maxHp}${d.shield > 0 ? `+${d.shield}` : ""}`;
     this._set("hpText", hpText, (v) => { dom.hpNum.textContent = v; });
     const hpPct = `${Math.max(0, Math.min(100, (d.hp / d.maxHp) * 100)).toFixed(1)}%`;
@@ -305,13 +405,13 @@ export class HudManager {
     this._set("isSuper", isSuper, (v) => { dom.rageFill.classList.toggle("super", v); });
 
     this._set("lv", `Lv.${d.level}`, (v) => { dom.lv.textContent = v; });
+    this._set("wave", `${d.waveNum ?? 1}波`, (v) => { dom.wave.textContent = v; });
     this._set("xpPct", `${Math.min(100, (d.xp / d.xpNext) * 100).toFixed(1)}%`, (v) => { dom.xpFill.style.width = v; });
     this._set("time", fmtTime(d.time), (v) => { dom.time.textContent = v; });
     this._set("kills", String(d.kills), (v) => { dom.kills.textContent = v; });
     this._set("fps", `${d.fps ?? 60}fps`, (v) => { dom.fps.textContent = v; });
     this._set("muted", d.muted ? "静" : "音", (v) => { dom.muteBtn.textContent = v; });
 
-    // EX Charges pips
     const ex = d.exCharges ?? 3;
     this._set("ex", ex, (v) => {
       for (let i = 0; i < dom.exPips.length; i++) {
@@ -400,7 +500,7 @@ export class HudManager {
   showPause(isPaused) {
     this.clearOverlay();
     if (!isPaused) return;
-    const isJoy = this.engine.save.controlMode === "joystick";
+    const isGesture = this.engine.save.controlMode === "gesture";
     this.overlayEl = document.createElement("div");
     this.overlayEl.className = "modal-backdrop";
     this.overlayEl.innerHTML = `
@@ -408,7 +508,7 @@ export class HudManager {
         <div class="modal-title" style="margin-bottom:12px;">战局暂停</div>
         <div style="display:flex;flex-direction:column;gap:8px;">
           <button class="plaque-btn primary" id="p-resume">继续杀敌</button>
-          <button class="plaque-btn jade" id="p-ctrl">操作：${isJoy ? "浮动大摇杆" : "单指手势(夏侯惇)"}</button>
+          <button class="plaque-btn jade" id="p-ctrl">操作：${isGesture ? "单指点地手势" : "原版大轮盘(推荐)"}</button>
           <button class="plaque-btn" id="p-restart">重新开始</button>
           <button class="plaque-btn" id="p-city">返回主城</button>
         </div>
@@ -417,7 +517,7 @@ export class HudManager {
     this.root.appendChild(this.overlayEl);
     this.overlayEl.querySelector("#p-resume").addEventListener("click", () => this.engine.togglePause());
     this.overlayEl.querySelector("#p-ctrl").addEventListener("click", () => {
-      this.engine.save.controlMode = this.engine.save.controlMode === "joystick" ? "gesture" : "joystick";
+      this.engine.save.controlMode = this.engine.save.controlMode === "gesture" ? "wheel" : "gesture";
       writeSave(this.engine.save);
       this.applyControlMode();
       this.showPause(true);

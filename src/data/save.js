@@ -59,15 +59,17 @@ function createDefaultSave() {
 
   return {
     version: 4,
+    controlSchema: 43,
     currencies: { gold: 1200, soulStone: 180, iron: 30, heroSoul: 20, jade: 120 },
     selectedHero: "xiahoudun",
+    subHero: "zhaoyun",
     heroSkin: "default",
     selectedMap: 0,
     selectedMode: "normal",
     unlockAllHeroes: false,
     unlockAllMaps: false,
     quality: "high", // high (75 enemies) | eco (48 enemies)
-    controlMode: "gesture", // gesture (夏侯惇单指手势) | joystick (左侧浮动大摇杆)
+    controlMode: "wheel", // wheel (原版大轮盘走位+脚下方向环) | gesture (单指点地手势)
     muted: false,
     heroes: {
       xiahoudun: { unlocked: true, level: 1, bt: 0 },
@@ -92,10 +94,17 @@ export function loadSave() {
     if (!raw) return createDefaultSave();
     const p = JSON.parse(raw);
     const def = createDefaultSave();
+    const migratedMode = (p.controlSchema ?? 0) >= 43 ? (p.controlMode || "wheel") : "wheel";
+    const selHero = p.selectedHero || def.selectedHero;
+    let subHero = p.subHero || (selHero === "zhaoyun" ? "xiahoudun" : "zhaoyun");
+    if (subHero === selHero) subHero = selHero === "xiahoudun" ? "zhaoyun" : "xiahoudun";
     return {
       ...def,
       ...p,
-      controlMode: p.controlMode || "gesture",
+      controlSchema: 43,
+      controlMode: migratedMode,
+      selectedHero: selHero,
+      subHero,
       currencies: { ...def.currencies, ...(p.currencies ?? {}) },
       heroes: { ...def.heroes, ...(p.heroes ?? {}) },
       equipped: { ...def.equipped, ...(p.equipped ?? {}) },
