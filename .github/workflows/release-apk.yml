@@ -9,7 +9,7 @@ on:
       tag:
         description: "Release tag to create/update"
         required: false
-        default: "v4.3.0"
+        default: "v5.0.0"
         type: string
 
 permissions:
@@ -54,27 +54,27 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            TAG="${INPUT_TAG:-v4.3.0}"
+            TAG="${INPUT_TAG:-v5.0.0}"
           else
             TAG="${GITHUB_REF_NAME}"
           fi
-          APK="dist-apk/youming-sanguo-v4.apk"
+          APK="dist-apk/iron-bulwark-v5.apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" --clobber
           else
             gh release create "$TAG" "$APK" \
-              --title "《幽冥三国》${TAG} 夏侯惇大轮盘双将60帧版" \
+              --title "《铁壁防线 / IRON BULWARK》${TAG} 竖屏塔防射击肉鸽" \
               --notes "$(cat <<'EOF'
-          ## 《幽冥三国》V4.3 — 146px 方向大轮盘 × 双将切阵 × 擒拿处决 & 爆发60帧
+          ## 《铁壁防线 / IRON BULWARK》V5.0 — 工业废土风竖屏塔防射击肉鸽（全新重做）
 
-          - **在线试玩（GitHub Pages / 横屏 PWA）**：https://rh19980201.github.io/undead-slayer-xiahoudun/
-          - **Android 安装包**：下载下方 `youming-sanguo-v4.apk`（签名 v2/v3，**零联网权限 / 100% 离线单机**，`sensorLandscape` 强制横屏）
+          - **在线试玩（GitHub Pages / 竖屏 PWA）**：https://rh19980201.github.io/undead-slayer-xiahoudun/
+          - **Android 安装包**：下载下方 `iron-bulwark-v5.apk`（v2/v3 签名，**零联网权限 / 100% 离线单机**，原生竖屏）
 
-          ### V4.3 核心升级
-          1. **默认 146px 青铜鎏金方向大轮盘（左侧半屏随触即走）**：内置旋转方向弧光与四向罗盘刻度，配合武将脚下黄金指引环（`guide_circle` + `arrowpos` 方向箭头），精准走位零冲突；仍可在主城设置/暂停菜单随时切换至「单指点地手势」。
-          2. **原版双武将即时切阵系统**：主城「武将培养」可自由编队主将+副将；战局左上独立副将切阵卡（`Tab`/`C` 或点击头像）带独立血条与技能冷却，入场震波+无敌帧，后台副将按每秒 3.5% 自动回血，主将倒地时自动触发紧急替补救场。
-          3. **独立右下「EX·蓄力」大球与擒拿处决**：轻按释放 EX 破军剑气，面对残血（<34%）或定身敌兵触发「擒拿处决」并回复 12% 气血；长按蓄力（支持左手轮盘同步转向）释放升龙裂地重劈；无双大招新增三道赤兔铁骑冲击波。
-          4. **波次进度印记与爆发帧 60 FPS 优化**：顶部经验栏旁新增波次印记，`FxManager` 在高并发特效（≥4）自动合并缓冲上传通道，确保大招爆发期依旧稳定流畅。
+          ### V5.0 核心重做内容
+          1. **全新原创工业废土战术题材**：深钢海军蓝 + 警示琥珀金 + 战术青绿机甲边框，抛弃旧题材与通用模板，内置 6 大特色战区透视高架公路/码头/电厂/医院/冰桥/熔炉背景与动态天气。
+          2. **集火扩编 × 双指挥官羁绊**：点按/拖拽战场集火敌军与补给箱（满攻速 +10% 暴击；可切「自动瞄准」托管）。8 类士兵 + 6 位英雄指挥官 + 6 大战术羁绊联动。
+          3. **科研双炮台 × 战备自动合成 × 破绽打断**：击杀掉落晶核，在「科研中心」升级电弧塔/建造霜环塔；在「战备商店」购入基础件自动合成为神话神装；首领蓄力时点击破绽或释放「震荡波」打断眩晕易伤。
+          4. **24 项永久记忆科技 & 零权限离线存档**：支持每局结算 +20% 记忆加成、自动升级、免费全额重置与 Base64 存档码备份恢复。
           EOF
           )"
           fi

@@ -1,77 +1,55 @@
-// Entrypoint for 《幽冥三国》V4.0 Mandatory-Landscape Offline Action Roguelite
+// Entrypoint for 《铁壁防线 / IRON BULWARK》V5.0 — Offline Portrait Wall-Defense Shooter Roguelite
 import "./styles/main.css";
-import { loadSave } from "./data/save.js";
-import { GameEngine } from "./game/engine.js";
-import { CityManager } from "./ui/city.js";
-import { HudManager } from "./ui/hud.js";
+import { loadSave } from "./data/memory.js";
+import { BattleEngine } from "./game/battleEngine.js";
+import { LobbyManager } from "./ui/lobby.js";
+import { BattleHudManager } from "./ui/battleHud.js";
 
-const canvas = document.getElementById("game-canvas");
+const lobbyBgCanvas = document.getElementById("lobby-bg-canvas");
+const gameCanvas = document.getElementById("game-canvas");
 const uiLayer = document.getElementById("ui-layer");
-const rotateGuard = document.getElementById("rotate-guard");
-const btnLockLand = document.getElementById("btn-lock-land");
-const btnBypassRotate = document.getElementById("btn-bypass-rotate");
 
 let save = loadSave();
-let bypassRotate = false;
-
-const checkOrientation = () => {
-  const isPortrait = window.innerHeight > window.innerWidth && window.innerWidth < 760;
-  rotateGuard.classList.toggle("hidden", !isPortrait || bypassRotate);
-};
-window.addEventListener("resize", checkOrientation);
-window.addEventListener("orientationchange", checkOrientation);
-checkOrientation();
-
-btnLockLand?.addEventListener("click", async () => {
-  try {
-    await document.documentElement.requestFullscreen?.();
-    await screen.orientation?.lock?.("landscape");
-  } catch {
-    // Some browsers require user gesture or native shell lock (handled by Android sensorLandscape)
-  }
-  checkOrientation();
-});
-btnBypassRotate?.addEventListener("click", () => {
-  bypassRotate = true;
-  rotateGuard.classList.add("hidden");
-  engine.resize();
-});
-
-let hud;
-let city;
 let engine;
+let lobby;
+let hud;
 
-const enterCity = () => {
+const enterLobby = (openMem = false) => {
   document.body.classList.remove("in-battle");
   hud.unmount();
-  city.save = engine.save;
-  city.mount();
+  lobby.save = engine.save;
+  lobby.mount();
   engine.resize();
+  if (openMem) lobby.openModal("memory");
 };
 
-const startBattle = (mapId, modeId) => {
+const startBattle = (sectorId, mode = "standard") => {
   document.body.classList.add("in-battle");
-  city.unmount();
+  lobby.unmount();
   hud.mount();
   engine.resize();
-  engine.startRun(mapId, modeId);
+  engine.startRun(sectorId, mode);
 };
 
-engine = new GameEngine(canvas, save, {
+engine = new BattleEngine(gameCanvas, lobbyBgCanvas, save, {
   onHud: (data) => hud.update(data),
-  onLevelUp: (choices, level) => hud.showLevelUp(choices, level),
-  onSettle: (summary) => hud.showSettle(summary),
   onToast: (title, sub) => hud.showToast(title, sub),
-  onPauseChange: (isPaused) => hud.showPause(isPaused),
-  onCityRefresh: () => enterCity(),
+  onTutorial: (info) => hud.showTutorial(info),
+  onHeroChoice: (choices, onPick) => hud.showHeroChoice(choices, onPick),
+  onRelicChoice: (choices, onPick) => hud.showRelicChoice(choices, onPick),
+  onPauseChange: (paused) => hud.showPause(paused),
+  onSettle: (summary) => hud.showSettle(summary),
+  onReturnLobby: () => enterLobby(false),
 });
 
-hud = new HudManager(uiLayer, engine, {
-  onRestart: () => startBattle(engine.map.id, engine.mode.id),
+hud = new BattleHudManager(uiLayer, engine, {
+  onRestart: () => startBattle(engine.sector.id, engine.isEndless ? "siege" : "standard"),
+  onOpenMemory: () => enterLobby(true),
+  onToast: (title, sub) => hud.showToast(title, sub),
 });
 
-city = new CityManager(uiLayer, save, engine, {
-  onStartRun: (mapId, modeId) => startBattle(mapId, modeId),
+lobby = new LobbyManager(uiLayer, save, engine, {
+  onStartBattle: (sectorId, mode) => startBattle(sectorId, mode),
   onToast: (title, sub) => hud.showToast(title, sub),
   onSaveReplaced: (newSave) => {
     save = newSave;
@@ -79,13 +57,27 @@ city = new CityManager(uiLayer, save, engine, {
   },
 });
 
-enterCity();
+window.addEventListener("resize", () => engine.resize());
+window.addEventListener("keydown", (e) => {
+  if (engine.phase !== "battle") return;
+  if (e.code === "Space") {
+    e.preventDefault();
+    engine.triggerShockwave();
+  } else if (e.code === "Escape" || e.code === "KeyP") {
+    engine.togglePause();
+  } else if (e.code === "Digit1") {
+    engine.castHeroSkill(0);
+  } else if (e.code === "Digit2") {
+    engine.castHeroSkill(1);
+  }
+});
+
+enterLobby(false);
 engine.start();
 
-// Expose read-only reference for troubleshooting & automated checks
-window.__YOUMING__ = { engine, city, hud };
+// Read-only debug/QA handle
+window.__BULWARK__ = { engine, lobby, hud };
 
-// Register offline-first Service Worker (safe on HTTPS / localhost / GitHub Pages)
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "127.0.0.1" || location.hostname === "localhost")) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("./sw.js").catch(() => {});

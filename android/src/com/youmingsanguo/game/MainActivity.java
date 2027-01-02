@@ -29,7 +29,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -140,7 +140,7 @@ public class MainActivity extends Activity {
             finish();
         } else {
             lastBackPress = now;
-            Toast.makeText(this, "再按一次退出《幽冥三国》", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "再按一次退出《铁壁防线》", Toast.LENGTH_SHORT).show();
         }
     }
 }

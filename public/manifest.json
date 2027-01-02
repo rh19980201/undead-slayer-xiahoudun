@@ -1,13 +1,13 @@
 {
-  "name": "《幽冥三国》V4.0",
-  "short_name": "幽冥三国",
-  "description": "强制横屏完全离线三国暗黑动作割草手游",
+  "name": "《铁壁防线》IRON BULWARK",
+  "short_name": "铁壁防线",
+  "description": "工业废土风竖屏完全离线塔防射击肉鸽手游",
   "start_url": "./index.html",
   "scope": "./",
   "display": "fullscreen",
-  "orientation": "landscape",
-  "background_color": "#0d090a",
-  "theme_color": "#0d090a",
+  "orientation": "portrait",
+  "background_color": "#09121b",
+  "theme_color": "#09121b",
   "icons": [
     {
       "src": "./icon-192.png",

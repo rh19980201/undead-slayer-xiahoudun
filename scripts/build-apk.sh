@@ -59,7 +59,7 @@ if [ ! -f "$KS" ]; then
 fi
 
 echo "8) Signing APK..."
-OUT="dist-apk/youming-sanguo-v4.apk"
+OUT="dist-apk/iron-bulwark-v5.apk"
 "$BT/apksigner" sign \
   --ks "$KS" \
   --ks-pass pass:youming123 \

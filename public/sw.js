@@ -1,41 +1,11 @@
-// Offline-ready Service Worker for 《幽冥三国》V4.0
-// Network-first for HTML navigations (prevents stale hashed bundle refs after deploy),
-// cache-first for static immutable art & hashed assets.
-const CACHE = "youming-sanguo-v4.3";
+// Offline-first Service Worker for 《铁壁防线 / IRON BULWARK》V5.0
+const CACHE = "iron-bulwark-v5.0";
 const PRECACHE = [
   "./",
   "./index.html",
   "./manifest.json",
   "./icon-192.png",
   "./icon-512.png",
-  "./assets/city-bg.webp",
-  "./assets/map-bg-wide.webp",
-  "./assets/arena-stone.webp",
-  "./assets/hero-portrait.webp",
-  "./assets/boss-zhangjiao.webp",
-  "./assets/boss-lubu.webp",
-  "./assets/boss-huaxiong.webp",
-  "./assets/chibi/icons/sweep.webp",
-  "./assets/chibi/icons/thrust.webp",
-  "./assets/chibi/icons/whirl.webp",
-  "./assets/chibi/icons/rage.webp",
-  "./assets/chibi/icons/heal.webp",
-  "./assets/chibi/icons/ult.webp",
-  "./assets/chibi/icons/swordwave.webp",
-  "./assets/chibi/icons/shield.webp",
-  "./assets/chibi/icons/dodge.webp",
-  "./assets/chibi/icons/thunder.webp",
-  "./assets/chibi/icons/p_atk.webp",
-  "./assets/chibi/icons/p_blood.webp",
-  "./assets/chibi/icons/p_crit.webp",
-  "./assets/chibi/icons/p_def.webp",
-  "./assets/chibi/icons/p_xp.webp",
-  "./assets/chibi/weapons/sword.webp",
-  "./assets/chibi/weapons/spear.webp",
-  "./assets/chibi/weapons/blade.webp",
-  "./assets/chibi/weapons/bow.webp",
-  "./assets/chibi/weapons/fan.webp",
-  "./assets/chibi/weapons/staff.webp",
 ];
 
 self.addEventListener("install", (ev) => {

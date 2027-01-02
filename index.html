@@ -5,33 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="screen-orientation" content="landscape" />
-  <meta name="theme-color" content="#0d090a" />
-  <title>《幽冥三国》V4.3 — 夏侯惇大轮盘双将60帧版</title>
+  <meta name="theme-color" content="#09121b" />
+  <title>《铁壁防线》IRON BULWARK — 竖屏塔防射击肉鸽</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&family=Noto+Serif+SC:wght@600;700;900&display=swap" rel="stylesheet" />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%23180c0d'/%3E%3Crect x='3' y='3' width='26' height='26' rx='2' fill='none' stroke='%23d4a34a' stroke-width='1.5'/%3E%3Cpath d='M9 23L23 9M17 9h6v6' stroke='%23c92a22' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3C/svg%3E" />
-  <meta name="description" content="《幽冥三国》V4.3 原版大轮盘走位×双将切阵横屏动作割草手游，左侧146px方向轮盘+脚下指引环、双武将随时切将回血、独立EX蓄力重劈与擒拿处决、无双铁骑冲锋，零滤镜60帧离线单机。" />
+  <link rel="icon" type="image/png" href="./icon-192.png" />
+  <meta name="description" content="《铁壁防线 / IRON BULWARK》V5.0 工业废土风竖屏单机塔防射击肉鸽游戏，集火补给箱扩编、双英雄羁绊、战备自动合成、科研双炮台与首领破绽打断，完全离线零联网。" />
 </head>
 <body>
   <div id="app">
-    <div id="stage-shell">
-      <div id="city-bg" aria-hidden="true"></div>
-      <canvas id="game-canvas" width="960" height="540" aria-label="幽冥三国 战斗画布"></canvas>
+    <main id="phone-shell">
+      <canvas id="lobby-bg-canvas" aria-hidden="true"></canvas>
+      <canvas id="game-canvas" aria-label="铁壁防线 战场画布"></canvas>
       <div id="ui-layer"></div>
-    </div>
-
-    <div id="rotate-guard" class="hidden" role="dialog" aria-label="请横屏游玩">
-      <div class="rotate-emblem"></div>
-      <div class="rotate-title">请旋转手机横屏</div>
-      <div class="rotate-sub">《幽冥三国》采用 16:9 强制横屏战场布局</div>
-      <div class="rotate-actions">
-        <button id="btn-lock-land" class="plaque-btn primary">锁定横屏</button>
-        <button id="btn-bypass-rotate" class="plaque-btn">继续预览</button>
-      </div>
-    </div>
+    </main>
   </div>
   <script type="module" src="/src/main.js"></script>
 </body>
