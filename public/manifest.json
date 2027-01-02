@@ -1,13 +1,13 @@
 {
-  "name": "《圣堡守望 3D》CITADEL WATCH 3D",
-  "short_name": "圣堡守望3D",
-  "description": "真3D骨骼角色竖屏单机塔防合体手游",
+  "name": "《英灵突围 3D》HERO RUSH 3D",
+  "short_name": "英灵突围3D",
+  "description": "明亮卡通魔幻风真3D单手动作割草冒险手游",
   "start_url": "./index.html",
   "scope": "./",
   "display": "fullscreen",
   "orientation": "portrait",
-  "background_color": "#151110",
-  "theme_color": "#151110",
+  "background_color": "#1a3668",
+  "theme_color": "#1a3668",
   "icons": [
     {
       "src": "./icon-192.png",

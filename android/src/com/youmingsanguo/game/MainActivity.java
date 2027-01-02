@@ -100,7 +100,8 @@ public class MainActivity extends Activity {
         if (lower.endsWith(".woff2")) return "font/woff2";
         if (lower.endsWith(".glb")) return "model/gltf-binary";
         if (lower.endsWith(".gltf")) return "model/gltf+json";
-        if (lower.endsWith(".bin")) return "application/octet-stream";
+        if (lower.endsWith(".cwp") || lower.endsWith(".bin")) return "application/octet-stream";
+        if (lower.endsWith(".gz")) return "application/gzip";
         if (lower.endsWith(".ico")) return "image/x-icon";
         return "application/octet-stream";
     }
@@ -143,7 +144,7 @@ public class MainActivity extends Activity {
             finish();
         } else {
             lastBackPress = now;
-            Toast.makeText(this, "再按一次退出《圣堡守望 3D》", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "再按一次退出《英灵突围 3D》", Toast.LENGTH_SHORT).show();
         }
     }
 }

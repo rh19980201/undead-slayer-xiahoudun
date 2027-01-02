@@ -1,7 +1,7 @@
 {
   "name": "undead-slayer-xiahoudun",
-  "version": "6.0.0",
-  "description": "《圣堡守望 3D / CITADEL WATCH 3D》— 真3D骨骼动画竖屏单机塔防合体手游",
+  "version": "7.0.0",
+  "description": "《英灵突围 3D / HERO RUSH 3D》— 明亮卡通魔幻真3D单手动作割草冒险手游",
   "type": "module",
   "license": "MIT",
   "scripts": {
@@ -15,6 +15,7 @@
     "vite": "^6.0.0"
   },
   "dependencies": {
+    "fflate": "^0.8.4",
     "three": "^0.188.0"
   }
 }

@@ -5,23 +5,24 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="theme-color" content="#151110" />
-  <title>《圣堡守望 3D》CITADEL WATCH 3D — 3D魔幻塔防合体</title>
+  <meta name="theme-color" content="#1a3668" />
+  <title>《英灵突围 3D》HERO RUSH 3D — 3D魔幻动作割草冒险</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-192.png" />
-  <meta name="description" content="《圣堡守望 3D / CITADEL WATCH 3D》V6.0 真3D骨骼动画竖屏单机塔防合体手游：5战位拖拽合体升星、石桥地刺阵与烈焰火药桶引爆、三大指挥官法术、黄金宝箱圣印三选一，完全离线零权限。" />
+  <meta name="description" content="《英灵突围 3D / HERO RUSH 3D》V7.0 明亮卡通魔幻真3D单手动作割草冒险手游：拖动移动、自动攻击、招募3D伙伴小队、6大炫酷3D技能、挑战巨型首领，完全离线零权限。" />
 </head>
 <body>
   <div id="app">
     <main id="phone-shell">
-      <canvas id="gl-canvas" aria-label="圣堡守望 3D 实时场景画布"></canvas>
+      <canvas id="gl-canvas" aria-label="英灵突围 3D 游戏画布"></canvas>
       <canvas id="overlay-2d" aria-hidden="true"></canvas>
       <div id="ui-layer"></div>
       <div id="loading-screen" class="loading-screen">
-        <img class="ld-crest" src="./icon-192.png" alt="圣堡守望 3D" />
-        <div class="ld-title">圣堡守望 3D</div>
+        <img class="ld-crest" src="./icon-192.png" alt="英灵突围 3D" />
+        <div class="ld-title game-stroke">英灵突围 3D</div>
         <div class="ld-bar"><div class="ld-fill" id="loading-fill"></div></div>
-        <div class="ld-sub" id="loading-sub">正在载入 3D 骨骼角色与圣堡场景…</div>
+        <div class="ld-sub" id="loading-sub">正在准备 3D 英雄与战场…</div>
+        <button class="btn-gold hidden" id="loading-retry" style="height:44px;padding:0 24px;font-size:15px;">重新加载</button>
       </div>
     </main>
   </div>

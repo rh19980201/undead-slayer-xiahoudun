@@ -9,7 +9,7 @@ on:
       tag:
         description: "Release tag to create/update"
         required: false
-        default: "v6.0.0"
+        default: "v7.0.0"
         type: string
 
 permissions:
@@ -54,30 +54,27 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            TAG="${INPUT_TAG:-v6.0.0}"
+            TAG="${INPUT_TAG:-v7.0.0}"
           else
             TAG="${GITHUB_REF_NAME}"
           fi
-          APK="dist-apk/citadel-watch-3d-v6.apk"
+          APK="dist-apk/hero-rush-3d-v7.apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" --clobber
           else
             gh release create "$TAG" "$APK" \
-              --title "《圣堡守望 3D》${TAG} 真3D骨骼模型竖屏塔防" \
+              --title "《英灵突围 3D》${TAG} 真3D单手动作冒险" \
               --notes "$(cat <<'EOF'
-          ## 《圣堡守望 3D / CITADEL WATCH 3D》V6.0 — 真3D骨骼模型竖屏单机塔防合体（全新重做）
+          ## 《英灵突围 3D / HERO RUSH 3D》V7.0 — 明亮卡通魔幻真 3D 单手动作割草冒险
 
           - **在线试玩（GitHub Pages / 竖屏 PWA）**：https://rh19980201.github.io/undead-slayer-xiahoudun/
-          - **Android 安装包**：下载下方 `citadel-watch-3d-v6.apk`（v2/v3 签名，**零联网权限 / 100% 离线单机**，原生竖屏）
+          - **Android 安装包**：下载下方 `hero-rush-3d-v7.apk`（v2/v3 签名，**零联网权限 / 100% 离线单机**，原生竖屏）
 
-          ### V6.0 核心重做内容
-          1. **真 3D 骨骼动画角色与场景（非 2D 几何简笔画 / 非 AI 生成图）**：集成 **19 个优化版 CC0 1.0 KayKit 3D 模型**（Three.js `SkeletonUtils` + `AnimationMixer`），含 5 大英雄、4 类亡灵军团、石桥城垛、拱门火炬与黄金宝箱，全部 3D 头像由运行时 GLB 棚拍直出。
-          2. **100% 原创玩法机制（拖拽二合一升星 × 石桥机关）**：
-             - **5 战位直接 3D 拖拽换位 / 同名同星合体升星（★1 → ★2 → ★3）**，支持一键升星。
-             - **互动石桥机关**：可布设三道**钢铁地刺阵**与投放点按引爆/连锁爆炸的**烈焰火药桶**（可打断首领蓄力）。
-             - **三大指向性指挥官法术**：天降陨炎、极寒霜域、圣盾战吼（二次点击支持自动施法）。
-          3. **可旋转 3D 营地与英灵殿堂**：主界面支持左右拖拽 360° 环视烛火 3D 营地；英灵殿堂底部抽屉弹出时镜头自动拉近特写展示 3D 英雄。
-          4. **五大章节 × 圣印三选一 × 零权限离线存档**：`01 暮火石桥` 至 `05 深渊王座`，支持无尽试炼与 `CW6:` Base64 存档码备份恢复。
+          ### V7.0 彻底重构内容
+          1. **单文件原子 3D 模型包 `models.cwp`（1.93 MB）**：彻底修复 V6.0 手机端并发请求 19 个散装 GLB 失败导致怪物与地板消失的严重 Bug；内置 4 次重试、真实字节进度条、Service Worker 防误缓存 HTML 与程序化 3D 兜底模型。
+          2. **一秒上手的爽快玩法（单指拖动 + 自动攻击）**：拖动屏幕任意位置即可操控 3D 英雄冲刺走位（共享 82/82 骨骼跑步与死亡动画），自动索敌输出、磁吸经验宝石、升级招募 **3D 伙伴小队**（最多 5 名英雄并肩作战）、引爆火药桶、击破黄金宝箱并躲避首领红圈重击！
+          3. **明亮阳光石堡庭院与厚涂高光手游 UI**：告别压抑暗棕线框风，全新皇家蓝 + 金黄 3D 立体倒角按钮、彩色 SVG 技能图标与宝石色背景棚拍 3D 头像；战斗画面极简仅保留「翻滚」与「大招」两颗圆键。
+          4. **5 大主题章节 × 6 大炫酷 3D 技能 × 永久天赋与 `HR7:` 存档码**：支持离线本地存档与跨设备备份恢复。
           EOF
           )"
           fi

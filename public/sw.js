@@ -1,5 +1,6 @@
-// Offline-first Service Worker for 《圣堡守望 3D / CITADEL WATCH 3D》V6.0
-const CACHE = "citadel-watch-3d-v6.0";
+// Offline-first Service Worker for 《英灵突围 3D / HERO RUSH 3D》V7.0
+// CRITICAL FIX: Never return cached index.html for failed asset/model fetches!
+const CACHE = "hero-rush-3d-v7.0";
 const PRECACHE = [
   "./",
   "./index.html",
@@ -28,8 +29,8 @@ self.addEventListener("fetch", (ev) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  const isHtml = req.mode === "navigate" || url.pathname.endsWith("/") || url.pathname.endsWith(".html");
-  if (isHtml) {
+  const isNav = req.mode === "navigate";
+  if (isNav) {
     ev.respondWith(
       fetch(req).then((res) => {
         if (res && res.ok) {
@@ -42,16 +43,21 @@ self.addEventListener("fetch", (ev) => {
     return;
   }
 
+  const isModelPack = url.pathname.endsWith(".cwp") || url.pathname.endsWith(".glb");
+
   ev.respondWith(
     caches.match(req).then((hit) => {
       if (hit) return hit;
       return fetch(req).then((res) => {
-        if (res && res.ok) {
+        const ct = (res.headers.get("content-type") || "").toLowerCase();
+        // Never cache HTML error pages as binary model packs or JS/CSS assets
+        const badBinary = isModelPack && ct.includes("text/html");
+        if (res && res.ok && !badBinary) {
           const copy = res.clone();
           caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {});
         }
         return res;
-      }).catch(() => caches.match("./index.html"));
+      }).catch(() => Response.error());
     })
   );
 });
