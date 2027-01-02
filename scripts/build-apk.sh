@@ -59,7 +59,7 @@ if [ ! -f "$KS" ]; then
 fi
 
 echo "8) Signing APK..."
-OUT="dist-apk/iron-bulwark-v5.apk"
+OUT="dist-apk/citadel-watch-3d-v6.apk"
 "$BT/apksigner" sign \
   --ks "$KS" \
   --ks-pass pass:youming123 \

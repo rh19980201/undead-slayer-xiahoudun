@@ -1,5 +1,5 @@
-// Offline-first Service Worker for 《铁壁防线 / IRON BULWARK》V5.0
-const CACHE = "iron-bulwark-v5.0";
+// Offline-first Service Worker for 《圣堡守望 3D / CITADEL WATCH 3D》V6.0
+const CACHE = "citadel-watch-3d-v6.0";
 const PRECACHE = [
   "./",
   "./index.html",

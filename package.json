@@ -1,7 +1,7 @@
 {
   "name": "undead-slayer-xiahoudun",
-  "version": "1.0.0",
-  "description": "亡灵杀手：夏侯惇 风格像素动作肉鸽游戏 — powered by patch-gg/pixelfx",
+  "version": "6.0.0",
+  "description": "《圣堡守望 3D / CITADEL WATCH 3D》— 真3D骨骼动画竖屏单机塔防合体手游",
   "type": "module",
   "license": "MIT",
   "scripts": {
@@ -9,10 +9,12 @@
     "build": "vite build",
     "preview": "vite preview"
   },
-  "dependencies": {
-    "pixelfx": "github:patch-gg/pixelfx"
-  },
   "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
     "vite": "^6.0.0"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
   }
 }

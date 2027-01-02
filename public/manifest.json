@@ -1,13 +1,13 @@
 {
-  "name": "《铁壁防线》IRON BULWARK",
-  "short_name": "铁壁防线",
-  "description": "工业废土风竖屏完全离线塔防射击肉鸽手游",
+  "name": "《圣堡守望 3D》CITADEL WATCH 3D",
+  "short_name": "圣堡守望3D",
+  "description": "真3D骨骼角色竖屏单机塔防合体手游",
   "start_url": "./index.html",
   "scope": "./",
   "display": "fullscreen",
   "orientation": "portrait",
-  "background_color": "#09121b",
-  "theme_color": "#09121b",
+  "background_color": "#151110",
+  "theme_color": "#151110",
   "icons": [
     {
       "src": "./icon-192.png",

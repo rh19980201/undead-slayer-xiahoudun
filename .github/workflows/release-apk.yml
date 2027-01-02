@@ -9,7 +9,7 @@ on:
       tag:
         description: "Release tag to create/update"
         required: false
-        default: "v5.0.0"
+        default: "v6.0.0"
         type: string
 
 permissions:
@@ -54,27 +54,30 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            TAG="${INPUT_TAG:-v5.0.0}"
+            TAG="${INPUT_TAG:-v6.0.0}"
           else
             TAG="${GITHUB_REF_NAME}"
           fi
-          APK="dist-apk/iron-bulwark-v5.apk"
+          APK="dist-apk/citadel-watch-3d-v6.apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" --clobber
           else
             gh release create "$TAG" "$APK" \
-              --title "《铁壁防线 / IRON BULWARK》${TAG} 竖屏塔防射击肉鸽" \
+              --title "《圣堡守望 3D》${TAG} 真3D骨骼模型竖屏塔防" \
               --notes "$(cat <<'EOF'
-          ## 《铁壁防线 / IRON BULWARK》V5.0 — 工业废土风竖屏塔防射击肉鸽（全新重做）
+          ## 《圣堡守望 3D / CITADEL WATCH 3D》V6.0 — 真3D骨骼模型竖屏单机塔防合体（全新重做）
 
           - **在线试玩（GitHub Pages / 竖屏 PWA）**：https://rh19980201.github.io/undead-slayer-xiahoudun/
-          - **Android 安装包**：下载下方 `iron-bulwark-v5.apk`（v2/v3 签名，**零联网权限 / 100% 离线单机**，原生竖屏）
+          - **Android 安装包**：下载下方 `citadel-watch-3d-v6.apk`（v2/v3 签名，**零联网权限 / 100% 离线单机**，原生竖屏）
 
-          ### V5.0 核心重做内容
-          1. **全新原创工业废土战术题材**：深钢海军蓝 + 警示琥珀金 + 战术青绿机甲边框，抛弃旧题材与通用模板，内置 6 大特色战区透视高架公路/码头/电厂/医院/冰桥/熔炉背景与动态天气。
-          2. **集火扩编 × 双指挥官羁绊**：点按/拖拽战场集火敌军与补给箱（满攻速 +10% 暴击；可切「自动瞄准」托管）。8 类士兵 + 6 位英雄指挥官 + 6 大战术羁绊联动。
-          3. **科研双炮台 × 战备自动合成 × 破绽打断**：击杀掉落晶核，在「科研中心」升级电弧塔/建造霜环塔；在「战备商店」购入基础件自动合成为神话神装；首领蓄力时点击破绽或释放「震荡波」打断眩晕易伤。
-          4. **24 项永久记忆科技 & 零权限离线存档**：支持每局结算 +20% 记忆加成、自动升级、免费全额重置与 Base64 存档码备份恢复。
+          ### V6.0 核心重做内容
+          1. **真 3D 骨骼动画角色与场景（非 2D 几何简笔画 / 非 AI 生成图）**：集成 **19 个优化版 CC0 1.0 KayKit 3D 模型**（Three.js `SkeletonUtils` + `AnimationMixer`），含 5 大英雄、4 类亡灵军团、石桥城垛、拱门火炬与黄金宝箱，全部 3D 头像由运行时 GLB 棚拍直出。
+          2. **100% 原创玩法机制（拖拽二合一升星 × 石桥机关）**：
+             - **5 战位直接 3D 拖拽换位 / 同名同星合体升星（★1 → ★2 → ★3）**，支持一键升星。
+             - **互动石桥机关**：可布设三道**钢铁地刺阵**与投放点按引爆/连锁爆炸的**烈焰火药桶**（可打断首领蓄力）。
+             - **三大指向性指挥官法术**：天降陨炎、极寒霜域、圣盾战吼（二次点击支持自动施法）。
+          3. **可旋转 3D 营地与英灵殿堂**：主界面支持左右拖拽 360° 环视烛火 3D 营地；英灵殿堂底部抽屉弹出时镜头自动拉近特写展示 3D 英雄。
+          4. **五大章节 × 圣印三选一 × 零权限离线存档**：`01 暮火石桥` 至 `05 深渊王座`，支持无尽试炼与 `CW6:` Base64 存档码备份恢复。
           EOF
           )"
           fi
